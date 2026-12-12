@@ -214,7 +214,7 @@ function audioResume() { if (AC && AC.state === "suspended") AC.resume(); }
 
 function tone(o) {
   if (!AC || !soundOn) return;
-  const t0 = AC.currentTime;
+  const t0 = AC.currentTime + (o.delay || 0) / 1000;
   const osc = AC.createOscillator();
   const g = AC.createGain();
   osc.type = o.type || "sine";
@@ -246,8 +246,8 @@ function tone(o) {
 }
 function noiseBurst(o) {
   if (!AC || !soundOn) return;
-  const t0 = AC.currentTime, dur = (o.dur || 120) / 1000;
-  const len = Math.floor(AC.sampleRate * dur);
+  const t0 = AC.currentTime + (o.delay || 0) / 1000, dur = (o.dur || 120) / 1000;
+  const len = Math.max(1, Math.floor(AC.sampleRate * dur));
   const buf = AC.createBuffer(1, len, AC.sampleRate);
   const data = buf.getChannelData(0);
   for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
@@ -260,18 +260,43 @@ function noiseBurst(o) {
 }
 function chord(freqs, o) { freqs.forEach((f) => tone(Object.assign({}, o, { freq: f, glideTo: o.glideRatio ? f * o.glideRatio : o.glideTo }))); }
 
-function sfxPop(depth) {
-  const f = 523.25 * Math.pow(2, (Math.min(depth, 9) - 1) / 12 * 2);
-  tone({ type: "sine", freq: f, glideTo: f * 1.5, attack: 4, decay: 90, sustain: 0, release: 40, gain: 0.32, dur: 130, filter: { type: "lowpass", freq: f * 4 } });
-  tone({ type: "triangle", freq: f * 2, attack: 2, decay: 60, sustain: 0, release: 20, gain: 0.1, dur: 80 });
+const POP_SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98];
+const GRAIN_RATIOS = [1, 1.122, 1.26, 1.335, 1.498, 1.682, 1.888, 2.0];
+function sfxPop(depth, count) {
+  const f = POP_SCALE[clamp((depth || 1) - 1, 0, POP_SCALE.length - 1)];
+  const grains = clamp(count || 3, 3, 10);
+  const stepMs = clamp(34 - grains * 1.6, 16, 30);
+  // 層 1：逐顆錯開的糖珠爆裂＋硬糖清脆玻璃敲擊＋糖晶碎裂
+  for (let k = 0; k < grains; k++) {
+    const d = k * stepMs;
+    const jitter = 1 + (Math.random() - 0.5) * 0.04;
+    const gf = f * GRAIN_RATIOS[k % GRAIN_RATIOS.length] * jitter;
+    tone({ type: "sine", freq: gf * 0.85, glideTo: gf * 1.75, attack: 2, decay: 52, dur: 65, gain: 0.19, delay: d });
+    tone({ type: "triangle", freq: gf * 2.75, glideTo: gf * 3.1, attack: 1, decay: 22, dur: 28, gain: 0.11, delay: d, filter: { type: "highpass", freq: 1200 } });
+    noiseBurst({ dur: 18, filterType: "bandpass", filterFreq: 3800 + Math.random() * 3200, Q: 2.8, gain: 0.085, delay: d + 4 });
+  }
+  // 層 2：糖粉噴灑嘶嘶閃亮粒感
+  if ((count || 3) >= 4 || (depth || 1) >= 2) {
+    noiseBurst({ dur: 68, filterType: "highpass", filterFreq: 4600, gain: clamp(0.08 + (depth || 1) * 0.015, 0.09, 0.17), delay: 14 });
+  }
+  // 層 3：主體甜美音調錨點（隨連鎖升調）
+  tone({ type: "sine", freq: f, glideTo: f * 1.42, attack: 4, decay: 90, sustain: 0, release: 40, gain: 0.24, dur: 130, filter: { type: "lowpass", freq: f * 4.5 } });
+  tone({ type: "triangle", freq: f * 2, attack: 2, decay: 55, sustain: 0, release: 20, gain: 0.08, dur: 80 });
 }
 function sfxStriped() {
   tone({ type: "sawtooth", freq: 900, glideTo: 300, dur: 260, attack: 3, sustain: 1, release: 60, gain: 0.26, filter: { type: "bandpass", freq: 1200, Q: 6, freqGlideTo: 400 } });
   noiseBurst({ dur: 120, filterFreq: 2000, gain: 0.12 });
+  for (let k = 0; k < 4; k++) {
+    noiseBurst({ dur: 20, filterType: "highpass", filterFreq: 4200 + k * 500, gain: 0.09, delay: k * 24 });
+  }
 }
 function sfxWrapped() {
   tone({ type: "sine", freq: 160, glideTo: 60, dur: 300, attack: 2, sustain: 1, release: 120, gain: 0.4 });
   noiseBurst({ dur: 90, filterType: "lowpass", filterFreq: 800, gain: 0.2 });
+  for (let k = 0; k < 5; k++) {
+    tone({ type: "triangle", freq: 1400 + k * 220, glideTo: 1800 + k * 260, attack: 1, decay: 26, dur: 32, gain: 0.09, delay: 18 + k * 22 });
+    noiseBurst({ dur: 22, filterType: "bandpass", filterFreq: 3600 + k * 600, Q: 2.2, gain: 0.1, delay: 14 + k * 22 });
+  }
 }
 function sfxBomb() {
   chord([220, 277, 330], { type: "square", glideRatio: 0.5, dur: 90, attack: 1, sustain: 1, release: 30, gain: 0.14 });
@@ -322,6 +347,65 @@ function bgmEnsure() {            // 必須在使用者手勢中呼叫（onDown/
     if (!tr.gain) { tr.gain = AC.createGain(); tr.gain.gain.value = 0; tr.gain.connect(master); }
   }
   bgmLoad();
+  voLoad();
+}
+// ============================================================
+//  連消口白 Voiceover（6 階遞增嗨度 + BGM 自動壓低 + 音階點綴）
+// ============================================================
+const VO_FILES = { 1: "audio/vo_1.mp3", 2: "audio/vo_2.mp3", 3: "audio/vo_3.mp3", 4: "audio/vo_4.mp3", 5: "audio/vo_5.mp3", 6: "audio/vo_6.mp3" };
+const vo = { buffers: {}, fetching: {}, activeSrc: null, lastTier: 0, lastPlayAt: -9999, duckMs: 0 };
+function voLoad() {
+  if (!AC || typeof fetch !== "function") return;
+  for (const k in VO_FILES) {
+    if (vo.buffers[k] || vo.fetching[k]) continue;
+    vo.fetching[k] = true;
+    fetch(VO_FILES[k])
+      .then((r) => { if (!r.ok) throw new Error("vo 404"); return r.arrayBuffer(); })
+      .then((ab) => new Promise((res, rej) => AC.decodeAudioData(ab, res, rej)))
+      .then((buf) => { vo.buffers[k] = buf; })
+      .catch(() => {})
+      .then(() => { vo.fetching[k] = false; });
+  }
+}
+function sfxHypeStinger(tier) {
+  if (!AC || !soundOn) return;
+  const seqs = {
+    1: [659.25, 783.99],
+    2: [659.25, 783.99, 1046.5],
+    3: [783.99, 987.77, 1174.66],
+    4: [783.99, 987.77, 1174.66, 1567.98],
+    5: [880, 1108.73, 1318.51, 1760],
+    6: [1046.5, 1318.51, 1567.98, 2093.0],
+  };
+  const notes = seqs[clamp(tier, 1, 6)];
+  notes.forEach((f, idx) => {
+    tone({ type: tier >= 5 ? "sawtooth" : "triangle", freq: f, attack: 3, decay: 95, sustain: 0.15, release: 70, gain: tier >= 4 ? 0.14 : 0.11, dur: 115, delay: idx * 42, filter: { type: "lowpass", freq: 3800 } });
+  });
+}
+function playVoiceCallout(tier) {
+  tier = clamp(tier, 1, 6);
+  if (!soundOn) return;
+  if (tier <= vo.lastTier && (clock - vo.lastPlayAt) < 750) return;
+  vo.lastTier = tier;
+  vo.lastPlayAt = clock;
+  vo.duckMs = 950;
+  sfxHypeStinger(tier);
+  if (!AC) return;
+  const buf = vo.buffers[tier];
+  if (!buf) return;
+  if (vo.activeSrc) {
+    try { vo.activeSrc.stop(); } catch (e) {}
+    try { vo.activeSrc.disconnect(); } catch (e) {}
+    vo.activeSrc = null;
+  }
+  const src = AC.createBufferSource();
+  src.buffer = buf;
+  const g = AC.createGain();
+  g.gain.value = clamp(0.85 + tier * 0.05, 0.9, 1.15);
+  src.connect(g); g.connect(master);
+  src.onended = () => { if (vo.activeSrc === src) vo.activeSrc = null; };
+  vo.activeSrc = src;
+  try { src.start(); } catch (e) {}
 }
 function bgmLoad() {
   if (!AC || typeof fetch !== "function") return;
@@ -351,14 +435,16 @@ function bgmStop(k) {
 function bgmActiveTrack() { return scene === "game" ? "game" : "lobby"; } // 遊玩中 vs 大廳/選單/過關
 function bgmTick(dt) {
   if (!AC || !bgm.on) return;
+  if (vo.duckMs > 0) vo.duckMs = Math.max(0, vo.duckMs - dt);
   const active = bgmActiveTrack();
   const audible = soundOn && !paused && !document.hidden;
+  const duck = vo.duckMs > 0 ? 0.42 : 1;
   for (const k in bgm.tracks) {
     const tr = bgm.tracks[k]; if (!tr.gain) continue;
     const isActive = (k === active);
     if (isActive && bgm.buffers[k] && !tr.src) bgmStart(k);     // 進入此情境就開始播（暫停時仍保留播放位置）
     const playing = !!tr.src;                                   // 沒來源(音檔未就緒)就別動音量 → 之後載入才會正常淡入
-    const target = (isActive && audible && playing) ? BGM_VOL : 0;
+    const target = (isActive && audible && playing) ? BGM_VOL * duck : 0;
     const step = BGM_FADE * dt;
     if (tr.vol < target) tr.vol = Math.min(target, tr.vol + step);
     else if (tr.vol > target) tr.vol = Math.max(target, tr.vol - step);
@@ -942,9 +1028,28 @@ function addScore(amount, cx, cy, depth) {
     color: depth >= 5 ? "#FF6A3D" : depth >= 3 ? "#FFD23E" : "#ffffff",
     size: 18 + Math.min(depth, 6) * 3 });
 }
-function showBanner(depth) {
+function showBanner(depth, streak) {
   const word = BANNER_WORDS[Math.min(depth, 7)] || BANNER_WORDS[7];
-  banner = { word, t: 0, depth };
+  banner = { word, t: 0, depth, streak: streak || 0 };
+}
+let comboStreak = 0, lastClearAt = -9999;
+function triggerHypeCallout(c, clearedCount) {
+  if (c === 1) {
+    if (clock - lastClearAt <= 4500) comboStreak++;
+    else comboStreak = 1;
+    lastClearAt = clock;
+  }
+  const cTier = c >= 2 ? clamp(c - 1, 1, 6) : 0;
+  const sTier = comboStreak >= 18 ? 6 : comboStreak >= 14 ? 5 : comboStreak >= 10 ? 4 : comboStreak >= 7 ? 3 : comboStreak >= 5 ? 2 : comboStreak >= 3 ? 1 : 0;
+  const cnt = clearedCount || 0;
+  const bTier = cnt >= 30 ? 6 : cnt >= 22 ? 5 : cnt >= 16 ? 4 : cnt >= 12 ? 3 : cnt >= 8 ? 2 : cnt >= 6 ? 1 : 0;
+  const hitStreakMilestone = c === 1 && (comboStreak === 3 || comboStreak === 5 || comboStreak === 7 || comboStreak === 10 || comboStreak === 14 || comboStreak >= 18);
+  let tier = Math.max(cTier, bTier, hitStreakMilestone ? sTier : 0);
+  if (c >= 2 && sTier >= 3 && tier > 0) tier = Math.min(6, tier + 1);
+  if (tier >= 1) {
+    showBanner(tier + 1, comboStreak);
+    playVoiceCallout(tier);
+  }
 }
 
 // ============================================================
@@ -1156,7 +1261,7 @@ async function attemptSwap(ia, ib) {
   if (!cells[ia] || !cells[ib]) return;
   if (isFixed(cells[ia]) || isFixed(cells[ib])) { sfxInvalid(); selIdx = -1; return; } // 固定方塊/鎖定糖果不能移動
   const ep = epoch;                 // 捕捉世代；任何 await 後若世代改變即放棄（盤面已被重置）
-  chocoClearedThisTurn = false;
+  chocoClearedThisTurn = false; vo.lastTier = 0;
   busy = true; selIdx = -1; hintMove = null; hintShown = false; idleTime = 0;
   const A = cells[ia], B = cells[ib];
   const ax = homeX(colOf(ia)), ay = homeY(rowOf(ia));
@@ -1244,7 +1349,7 @@ async function processMatchGroups(groups, c, ep) {
 
   // FX + 音效 + 觸覺
   playFX(res.fx);
-  sfxPop(c);
+  sfxPop(c, removed);
   if (res.fx.some((f) => f.kind === "beam")) sfxStriped();
   if (res.fx.some((f) => f.kind === "ring")) sfxWrapped();
   if (res.fx.some((f) => f.kind === "fish")) sfxTap();
@@ -1252,7 +1357,7 @@ async function processMatchGroups(groups, c, ep) {
   const big = cleared.size;
   if (res.fx.length) haptic(res.fx.some((f) => f.kind === "bolts" || f.kind === "nova") ? [0, 40, 30, 60] : res.fx.some((f) => f.kind === "ring") ? [0, 30, 40, 30] : 25);
   else if (big >= 4) haptic(15);
-  if (c >= 2) showBanner(c);
+  triggerHypeCallout(c, removed);
   addShake(2 + (c - 1) * 1.4 + (res.fx.some((f) => f.kind === "bolts" || f.kind === "nova") ? 10 : res.fx.some((f) => f.kind === "ring") ? 6 : res.fx.some((f) => f.kind === "beam") ? 3 : 0), 180 + c * 40);
 
   await animatePops(cleared);
@@ -1434,18 +1539,21 @@ async function resolveCombo(ia, ib, ep) {
   if (extraFx.length) res.fx.push(...extraFx);
 
   // 計分（只算真正消掉的格）
-  let gained = Math.round(countRemovable(finalCleared) * BASE_CANDY * cascadeMult(1)) + comboBonus;
+  const comboRemoved = countRemovable(finalCleared);
+  let gained = Math.round(comboRemoved * BASE_CANDY * cascadeMult(1)) + comboBonus;
   if (!skipActivateBonus) for (const i of res.activated) { const sp = cells[i] ? cells[i].special : SP.NONE; gained += ACTIVATE_BONUS[sp] || 0; }
   let sx = 0, sy = 0; for (const i of finalCleared) { sx += homeX(colOf(i)); sy += homeY(rowOf(i)); }
   const n2 = finalCleared.size || 1;
   addScore(gained, sx / n2, sy / n2, 4);
-  addEndlessTime(countRemovable(finalCleared));
+  addEndlessTime(comboRemoved);
   if (mode === "run") runScoreEvent(finalCleared, res.activated, 1);   // 肉鴿：特殊糖組合計分
 
   playFX(res.fx);
   effects.push({ kind: "flash", t: 0, dur: 360 });
+  sfxPop(Math.min(7, 2 + Math.floor(comboRemoved / 6)), comboRemoved);
   sfxBomb();
   if (res.fx.some((f) => f.kind === "bolts" || f.kind === "nova")) sfxZap();
+  triggerHypeCallout(1, comboRemoved);
   haptic([0, 40, 30, 60]);
   addShake(12, 320);
   await animatePops(finalCleared);
@@ -1730,6 +1838,7 @@ async function startLevel() {
   bumpEpoch();                 // 中止任何仍懸在 await 的舊級聯
   const ep = epoch;
   levelScore = 0; lastTickSec = -1; boosterMode = null; bossRewardText = ""; mechanicBanner = null;
+  comboStreak = 0; lastClearAt = -9999; vo.lastTier = 0; vo.lastPlayAt = -9999; vo.duckMs = 0;
   jelly = new Array(N).fill(0); ingredientsCollected = 0; iceBroken = 0; iceInitTotal = 0; ingredientGoal = 0;
   stoneBroken = 0; stoneInitTotal = 0; chocoBroken = 0; chocoTotal = 0; chocoClearedThisTurn = false;
   lockBroken = 0; lockInitTotal = 0; bombsDefused = 0; bombGoal = 0; bombConfig = null;
@@ -2002,7 +2111,7 @@ async function boosterHammer(i) {
   const cand = cells[i];
   if (!cand || cand.ingredient || cand.block === "wall") { sfxInvalid(); boosterMode = null; return; }  // 水果與牆壁不能敲
   if ((boosters.hammer || 0) <= 0) { sfxInvalid(); boosterMode = null; return; }
-  boosters.hammer--; boosterMode = null; busy = true; chocoClearedThisTurn = false; const ep = epoch;
+  boosters.hammer--; boosterMode = null; busy = true; chocoClearedThisTurn = false; vo.lastTier = 0; const ep = epoch;
   const res = resolveActivations([i]);
   playFX(res.fx); sfxBomb(); if (res.fx.some((f) => f.kind === "bolts" || f.kind === "nova")) sfxZap(); addShake(5, 180); haptic(25);
   const removed = countRemovable(res.cleared);
@@ -2017,7 +2126,7 @@ async function boosterColor(i) {
   const cand = cells[i];
   if (!plainColor(cand) || cand.special === SP.COLORBOMB) { sfxInvalid(); boosterMode = null; return; } // 方塊/水果/彩虹球不能當「消色」目標
   if ((boosters.color || 0) <= 0) { sfxInvalid(); boosterMode = null; return; }
-  boosters.color--; boosterMode = null; busy = true; chocoClearedThisTurn = false; const ep = epoch;
+  boosters.color--; boosterMode = null; busy = true; chocoClearedThisTurn = false; vo.lastTier = 0; const ep = epoch;
   const tc = cand.color, seed = [];
   for (let k = 0; k < N; k++) { const c2 = cells[k]; if (plainColor(c2) && c2.color === tc) seed.push(k); }
   const res = resolveActivations(seed);
@@ -3100,13 +3209,19 @@ function drawBanner() {
   else if (t < 610) { sc = 1.25 - 0.25 * ((t - 260) / 350); a = 1; }
   else { const k = (t - 610) / 300; sc = 1 + k * 0.3; a = 1 - k; }
   const word = banner.word;
+  const boostSc = banner.depth >= 5 ? 1.12 : 1;
   ctx.save(); ctx.globalAlpha = clamp01(a);
-  ctx.translate(W / 2, H * 0.32); ctx.scale(sc, sc);
+  ctx.translate(W / 2, H * 0.32); ctx.scale(sc * boostSc, sc * boostSc);
   ctx.font = "bold 46px -apple-system, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.shadowColor = "#fff"; ctx.shadowBlur = 16;
   const col = banner.depth >= 7 ? "hsl(" + (clock * 0.2 % 360) + ",90%,65%)" : (BANNER_WORDS[banner.depth] ? ({ "甜!": "#FFD23E", "美味!": "#FF9A2E", "銷魂!": "#FF4D5E", "狂甜!": "#A95EE8", "爆擊!": "#3FA9F5" })[word] || "#FFD23E" : "#FFD23E");
   ctx.lineWidth = 4; ctx.strokeStyle = "rgba(90,20,80,0.8)"; ctx.strokeText(word, 0, 0);
   ctx.fillStyle = col; ctx.fillText(word, 0, 0);
+  if (banner.streak >= 3) {
+    ctx.font = "bold 17px -apple-system, system-ui, 'PingFang TC', sans-serif";
+    ctx.lineWidth = 3; ctx.strokeText("🔥 " + banner.streak + " 連擊", 0, 34);
+    ctx.fillStyle = "#ffe98a"; ctx.fillText("🔥 " + banner.streak + " 連擊", 0, 34);
+  }
   ctx.restore();
 }
 function drawToast() {
@@ -3792,9 +3907,12 @@ if (typeof window !== "undefined") {
     pressBegin, pressEnd, updatePress, pressScale,
     get particleCount() { return particles.length; }, get effectCount() { return effects.length; },
     get shakeAmp() { return shake.amp; }, get effectsList() { return effects; }, sfxZap,
-    // BGM（背景音樂）測試掛鉤
+    // BGM（背景音樂）與顆粒音效／口白測試掛鉤
     bgmEnsure, bgmTick, bgmActiveTrack,
     get bgm() { return bgm; },
+    sfxPop, playVoiceCallout, triggerHypeCallout,
+    get vo() { return vo; },
+    get comboStreak() { return comboStreak; },
     setSound, get soundOn() { return soundOn; },
     get paused() { return paused; }, set paused(v) { paused = v; },
     // v2：模式 / 目標 / 障礙物
