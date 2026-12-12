@@ -1,7 +1,7 @@
 // 《糖果消消樂 Candy Pop》Service Worker
 // 策略：network-first（連線時永遠抓最新，離線時退回快取）
 // 這樣改了 game.js 等檔案，使用者重開就會拿到新版，不會卡在舊版。
-const CACHE = "candypop-v12";
+const CACHE = "candypop-v13";
 const ASSETS = [
   "./",
   "./index.html",

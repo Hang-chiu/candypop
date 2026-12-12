@@ -2109,6 +2109,26 @@ function updateParticles(dt) {
 // ============================================================
 let selIdx = -1, downIdx = -1, downX = 0, downY = 0, dragDone = false, pointerActive = false;
 let mapDownY = 0, mapDownScroll = 0, mapDragged = false;
+let mapVel = 0, mapSamples = [], mapWasCoasting = false;
+function nowMs() { return (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now(); }
+function pushMapSample(y) {
+  const t = nowMs();
+  mapSamples.push({ y, t });
+  while (mapSamples.length > 2 && t - mapSamples[0].t > 120) mapSamples.shift();
+}
+function updateMapScroll(dt) {
+  if (scene !== "map" || downIdx === -2 || Math.abs(mapVel) <= 0.015) {
+    if (scene !== "map") mapVel = 0;
+    return;
+  }
+  const minS = mapMinScroll();
+  const next = mapScroll + mapVel * dt;
+  if (next <= minS) { mapScroll = minS; mapVel = 0; return; }
+  if (next >= 0) { mapScroll = 0; mapVel = 0; return; }
+  mapScroll = next;
+  mapVel *= Math.pow(0.9982, dt);
+  if (Math.abs(mapVel) <= 0.015) mapVel = 0;
+}
 function evtPos(e) {
   const t = e.touches ? e.touches[0] : e;
   const rect = canvas.getBoundingClientRect();
@@ -2126,8 +2146,13 @@ function onDown(e) {
   const btn = hitButton(p.x, p.y);
   if (btn) { pressBegin(btn.id); handleButton(btn); return; }
   if (scene === "map") {
+    mapWasCoasting = Math.abs(mapVel) > 0.12;
+    mapVel = 0;
     mapDownY = p.y; mapDownX = p.x; mapDownScroll = mapScroll; mapDragged = false; downIdx = -2;
-    const lv = hitMapNode(p.x, p.y); if (lv > 0) pressBegin("node" + lv);   // 節點按壓回饋
+    mapSamples = []; pushMapSample(p.y);
+    if (!mapWasCoasting) {
+      const lv = hitMapNode(p.x, p.y); if (lv > 0) pressBegin("node" + lv);   // 節點按壓回饋（急停慣性時不誤按）
+    }
     return;
   }
   if (scene !== "game" || busy || paused) return;
@@ -2148,6 +2173,7 @@ function onMove(e) {
   if (scene === "map" && downIdx === -2) {
     if (Math.abs(p.y - mapDownY) > 6 && !mapDragged) { mapDragged = true; pressEnd(); }   // 開始滑動就放開節點(回彈)
     mapScroll = clamp(mapDownScroll + (p.y - mapDownY), mapMinScroll(), 0);
+    pushMapSample(p.y);
     return;
   }
   if (dragDone || scene !== "game" || busy || paused || downIdx < 0) return;
@@ -2159,9 +2185,23 @@ function onMove(e) {
   if (inBounds(tr, tc)) { dragDone = true; const a = downIdx; selIdx = -1; downIdx = -1; attemptSwap(a, idx(tr, tc)); }
 }
 function onUp(e) {
-  if (scene === "map" && downIdx === -2 && !mapDragged) {
-    const lv = hitMapNode(mapDownX, mapDownY);
-    if (lv > 0) { sfxTap(); startCampaignLevel(lv); }
+  if (scene === "map" && downIdx === -2) {
+    if (!mapDragged && !mapWasCoasting) {
+      const lv = hitMapNode(mapDownX, mapDownY);
+      if (lv > 0) { sfxTap(); startCampaignLevel(lv); }
+    } else if (mapDragged && mapSamples.length >= 2) {
+      const last = mapSamples[mapSamples.length - 1];
+      const first = mapSamples[0];
+      if (nowMs() - last.t <= 90) {
+        const v = (last.y - first.y) / Math.max(8, last.t - first.t);
+        const absV = Math.abs(v);
+        if (absV > 0.08) {
+          const boost = 1 + Math.pow(Math.max(0, absV - 0.45), 1.35) * 1.45;
+          mapVel = Math.sign(v) * Math.min(16, absV * boost);
+        }
+      }
+    }
+    mapSamples = []; mapWasCoasting = false;
   }
   pressEnd();                       // 放開→回彈
   pointerActive = false; downIdx = -1;
@@ -2178,6 +2218,7 @@ canvas.addEventListener("wheel", (e) => {
   if (scene !== "map") return;
   e.preventDefault();
   mapScroll = clamp(mapScroll - e.deltaY, mapMinScroll(), 0);
+  mapVel = clamp(mapVel - e.deltaY * 0.006, -12, 12);
 }, { passive: false });
 
 // 鍵盤（桌機）：P 暫停, M 靜音
@@ -2277,6 +2318,7 @@ function currentMapChapter() {
 }
 function jumpMapToLevel(lv) {
   lv = clamp(lv, 1, CAMPAIGN_LEVELS);
+  mapVel = 0;
   mapScroll = clamp((lv - 1) * -MAP_SPACING + H * 0.3, mapMinScroll(), 0);
 }
 function mapNodes() {
@@ -2376,7 +2418,7 @@ function handleButton(b) {
     case "resume": paused = false; break;
     case "restart": paused = false; retryLevel(); break;
     case "tomap": paused = false; bumpEpoch(); busy = false; scene = "map"; break;
-    case "menu": paused = false; bumpEpoch(); busy = false; scene = "menu"; break;
+    case "menu": paused = false; mapVel = 0; bumpEpoch(); busy = false; scene = "menu"; break;
     case "next": nextLevel(); break;
     case "again": retryLevel(); break;
   }
@@ -3478,6 +3520,7 @@ function update(dt) {
   updateTweens();
   updateParticles(active ? dt : 0);
   updatePress(dt);             // 按鈕/節點按壓回彈
+  updateMapScroll(dt);         // 世界地圖慣性滑動
   bgmTick(dt);                 // 背景音樂淡入淡出/切軌（即使暫停也要跑，才能淡出靜音）
 
   // 計時（僅遊戲中、待機、未暫停、未凍結）
@@ -3734,7 +3777,7 @@ if (typeof window !== "undefined") {
     applyGravityRefill, hasAnyValidMove, firstValidMove, generateBoard, dominantColor,
     setSwapCells: (a, b) => { swapCells = (a == null ? null : [a, b]); },
     // 無頭整合測試：手動推進時鐘 + 驅動動畫
-    tick: (dt) => { clock += dt; updateTweens(); updateParticles(dt); },
+    tick: (dt) => { clock += dt; updateTweens(); updateParticles(dt); updateMapScroll(dt); },
     attemptSwap, startRun, startLevel,
     get busy() { return busy; },
     get scene() { return scene; },
@@ -3773,6 +3816,8 @@ if (typeof window !== "undefined") {
     get portals() { return portals; },
     stepConveyors, tickBombs, stepChameleons, pickFishTargets,
     visibleMapRange, mapNodes, jumpMapToLevel, currentMapChapter,
+    get mapScroll() { return mapScroll; },
+    get mapVel() { return mapVel; }, set mapVel(v) { mapVel = v; },
     startCampaignLevel, startEndless, useBooster, boosterHammer, boosterColor,
     get boosters() { return boosters; },
     get boosterMode() { return boosterMode; },
