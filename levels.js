@@ -111,6 +111,49 @@
     return UNLOCK_HINTS[lv] || null;
   }
 
+  // 每 10 關更換一個專屬糖果主題背景（共 100 組不重複糖果主題）
+  const THEME_FLAVORS = [
+    ["草莓", "🍓"], ["焦糖", "🍮"], ["檸檬", "🍋"], ["抹茶", "🍵"], ["藍莓", "🫐"],
+    ["葡萄", "🍇"], ["水蜜桃", "🍑"], ["黑巧", "🍫"], ["香草", "🍦"], ["彩虹", "🌈"],
+  ];
+  const THEME_PLACES = [
+    "棉花糖丘", "布丁河谷", "汽水樂園", "麻糬森林", "冰晶城堡",
+    "果凍神殿", "馬卡龍鎮", "熔岩糖崖", "甜甜圈原", "星糖花園",
+  ];
+  const STAGE_MOTIFS = [
+    "lollipop_garden", "donut_meadow", "macaron_towers", "gummy_bubbles",
+    "wafer_grid", "candy_cane_stripes", "chocolate_falls", "cotton_candy_sky",
+    "crystal_rock_candy", "jelly_waves", "cupcake_carnival", "starlight_nebula",
+  ];
+  const STAGE_TRIMS = ["drip", "cream", "bunting", "icicles", "aurora", "confetti"];
+  const STAGE_AMBIENTS = ["bubbles", "sparkles", "sprinkles", "snow"];
+
+  function getStageTheme(lv) {
+    lv = clamp(Math.round(lv || 1), 1, CAMPAIGN_LEVELS);
+    const stageIdx = Math.floor((lv - 1) / 10);
+    const flavorIdx = (stageIdx * 3) % 10;
+    const placeIdx = (Math.floor(stageIdx / 10) + stageIdx * 7) % 10;
+    const [flavorName, icon] = THEME_FLAVORS[flavorIdx];
+    const hue = Math.round((stageIdx * 137.508 + 318) % 360);
+    const hue2 = (hue + 38 + (stageIdx % 3) * 24) % 360;
+    return {
+      stageIdx,
+      range: [stageIdx * 10 + 1, stageIdx * 10 + 10],
+      icon,
+      name: flavorName + THEME_PLACES[placeIdx],
+      hue,
+      bgTop: "hsl(" + hue + ", 58%, 26%)",
+      bgMid: "hsl(" + ((hue + 12) % 360) + ", 54%, 17%)",
+      bgBot: "hsl(" + ((hue + 24) % 360) + ", 56%, 10%)",
+      accent1: "hsl(" + hue + ", 86%, 72%)",
+      accent2: "hsl(" + hue2 + ", 88%, 74%)",
+      dripColor: "hsl(" + hue + ", 78%, 62%)",
+      motif: STAGE_MOTIFS[(stageIdx * 5) % STAGE_MOTIFS.length],
+      topTrim: STAGE_TRIMS[stageIdx % STAGE_TRIMS.length],
+      ambient: STAGE_AMBIENTS[stageIdx % STAGE_AMBIENTS.length],
+    };
+  }
+
   function wallSetFor(shape) {
     const s = new Set();
     const list = BOARD_SHAPES[shape] || [];
@@ -392,6 +435,7 @@
       portals,
       bombs,
       chameleons,
+      theme: getStageTheme(lv),
     });
   }
 
@@ -400,9 +444,11 @@
     CHAPTERS,
     BOARD_SHAPES,
     UNLOCK_HINTS,
+    STAGE_MOTIFS,
     getLevelConfig,
     getChapter,
     getUnlockHint,
+    getStageTheme,
     seededRng,
   };
 

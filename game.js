@@ -91,6 +91,10 @@ function getLevelConfig(lv) {
 }
 function getChapter(lv) { return LV_MOD ? LV_MOD.getChapter(lv) : CHAPTERS[0]; }
 function getUnlockHint(lv) { return LV_MOD ? LV_MOD.getUnlockHint(lv) : null; }
+function getStageTheme(lv) {
+  if (LV_MOD && LV_MOD.getStageTheme) return LV_MOD.getStageTheme(lv);
+  return { stageIdx: 0, range: [1, 10], icon: "🍓", name: "草莓棉花糖丘", hue: 318, bgTop: "#3a1556", bgMid: "#2a1140", bgBot: "#160826", accent1: "#ff8ec6", accent2: "#ffd34d", dripColor: "#ff5ca8", motif: "lollipop_garden", topTrim: "drip", ambient: "sparkles" };
+}
 
 const CASCADE_MULT = [1, 1.5, 2, 3, 4, 5, 6, 7, 8];
 const BASE_CANDY = 60;
@@ -1854,6 +1858,10 @@ async function startLevel() {
     setupObstacles(cfg);
     const hintTxt = getUnlockHint(level);
     if (hintTxt) mechanicBanner = { txt: hintTxt, t: 0, dur: 4200 };
+    else if (level > 1 && (level - 1) % 10 === 0) {
+      const th = getStageTheme(level);
+      mechanicBanner = { txt: th.icon + " 新糖果主題：" + th.name + "（第 " + th.range[0] + "–" + th.range[1] + " 關）", t: 0, dur: 3600 };
+    }
   } else if (mode === "run") {
     const cfg = RUN_ROUNDS[run.roundIndex];
     levelColors = cfg.colors || 6; objType = OBJ.SCORE; objGoal = Infinity;
@@ -2767,7 +2775,258 @@ function star(g, cx, cy, R, r, pts) {
 //  繪製：主畫面
 // ============================================================
 function hex(h) { return h; }
+const bgCache = { key: "", canvas: null };
+function drawStageScenery(g, th, w, h) {
+  const s = th.stageIdx;
+  const r = Math.min(w, h) * 0.085;
+  g.save();
+  switch (th.motif) {
+    case "lollipop_garden": {
+      // 柔和糖霜雙山丘
+      g.globalAlpha = 0.24; g.fillStyle = th.accent2;
+      g.beginPath(); g.moveTo(0, h); g.quadraticCurveTo(w * 0.3, h * 0.72, w * 0.65, h * 0.85); g.quadraticCurveTo(w * 0.88, h * 0.92, w, h * 0.82); g.lineTo(w, h); g.closePath(); g.fill();
+      g.fillStyle = th.accent1;
+      g.beginPath(); g.moveTo(0, h * 0.86); g.quadraticCurveTo(w * 0.45, h * 0.78, w, h * 0.9); g.lineTo(w, h); g.lineTo(0, h); g.closePath(); g.fill();
+      // 5 支大棒棒糖剪影
+      g.globalAlpha = 0.26;
+      const pts = [[0.12, 0.22, 0.9, -0.25], [0.88, 0.24, 0.85, 0.25], [0.10, 0.82, 1.15, -0.15], [0.90, 0.80, 1.1, 0.2], [0.50, 0.90, 0.95, 0.1]];
+      pts.forEach(([xf, yf, sc, rot], idx) => {
+        const lx = xf * w, ly = yf * h, lr = r * sc;
+        g.save(); g.translate(lx, ly); g.rotate(rot);
+        g.strokeStyle = "rgba(255,255,255,0.55)"; g.lineWidth = lr * 0.16; g.beginPath(); g.moveTo(0, lr * 0.7); g.lineTo(0, lr * 2.5); g.stroke();
+        g.fillStyle = idx % 2 === 0 ? th.accent1 : th.accent2; g.beginPath(); g.arc(0, 0, lr, 0, TAU); g.fill();
+        g.strokeStyle = "rgba(255,255,255,0.65)"; g.lineWidth = lr * 0.14; g.beginPath();
+        for (let a = 0; a < TAU * 2; a += 0.3) { const rr = lr * 0.8 * (1 - a / (TAU * 2.2)); a === 0 ? g.moveTo(Math.cos(a) * rr, Math.sin(a) * rr) : g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+        g.stroke(); g.restore();
+      });
+      break;
+    }
+    case "donut_meadow": {
+      g.globalAlpha = 0.24;
+      const pts = [[0.14, 0.20, 1.0], [0.86, 0.28, 0.9], [0.12, 0.76, 1.1], [0.88, 0.72, 1.15], [0.30, 0.90, 0.95], [0.74, 0.91, 0.85]];
+      pts.forEach(([xf, yf, sc], k) => {
+        const dx = xf * w, dy = yf * h, dr = r * sc;
+        g.save(); g.translate(dx, dy);
+        g.lineWidth = dr * 0.56; g.strokeStyle = "#d99b66"; g.beginPath(); g.arc(0, 0, dr * 0.72, 0, TAU); g.stroke();
+        g.lineWidth = dr * 0.38; g.strokeStyle = k % 2 === 0 ? th.accent1 : th.accent2; g.beginPath(); g.arc(0, 0, dr * 0.72, 0, TAU); g.stroke();
+        g.restore();
+      });
+      break;
+    }
+    case "macaron_towers": {
+      g.globalAlpha = 0.25;
+      for (const side of [0, 1]) {
+        const mx = side === 0 ? w * 0.1 : w * 0.9;
+        for (let k = 0; k < 4; k++) {
+          const my = h * (0.24 + k * 0.19), mw = r * 1.45, mh = r * 0.45;
+          g.fillStyle = (k + side) % 2 === 0 ? th.accent1 : th.accent2;
+          roundRectFill(g, mx - mw / 2, my - mh, mw, mh * 0.65, mh * 0.32);
+          g.fillStyle = "rgba(255,255,255,0.6)";
+          roundRectFill(g, mx - mw * 0.46, my - mh * 0.35, mw * 0.92, mh * 0.24, mh * 0.12);
+          g.fillStyle = (k + side) % 2 === 0 ? th.accent1 : th.accent2;
+          roundRectFill(g, mx - mw / 2, my - mh * 0.1, mw, mh * 0.6, mh * 0.3);
+        }
+      }
+      break;
+    }
+    case "gummy_bubbles": {
+      for (let k = 0; k < 14; k++) {
+        const bx = hashLv(s * 31 + k * 7) * w, by = hashLv(s * 53 + k * 11) * h;
+        const br = r * (0.45 + hashLv(s * 17 + k * 3) * 1.25);
+        g.globalAlpha = 0.16; g.fillStyle = k % 2 === 0 ? th.accent1 : th.accent2;
+        g.beginPath(); g.arc(bx, by, br, 0, TAU); g.fill();
+        g.globalAlpha = 0.22; g.fillStyle = "#fff";
+        g.beginPath(); g.ellipse(bx - br * 0.32, by - br * 0.35, br * 0.24, br * 0.14, -0.5, 0, TAU); g.fill();
+      }
+      break;
+    }
+    case "wafer_grid": {
+      g.globalAlpha = 0.14; g.strokeStyle = th.accent2; g.lineWidth = Math.max(2, r * 0.14);
+      const step = r * 1.6;
+      for (let d = -h; d < w + h; d += step) {
+        g.beginPath(); g.moveTo(d, 0); g.lineTo(d + h * 0.75, h); g.stroke();
+        g.beginPath(); g.moveTo(d + h * 0.75, 0); g.lineTo(d, h); g.stroke();
+      }
+      break;
+    }
+    case "candy_cane_stripes": {
+      g.globalAlpha = 0.11;
+      const bw = r * 1.4;
+      for (let k = -4; k < 14; k++) {
+        g.fillStyle = k % 2 === 0 ? th.accent1 : "#ffffff";
+        g.beginPath();
+        const x0 = k * bw * 2.1;
+        g.moveTo(x0, 0); g.lineTo(x0 + bw, 0); g.lineTo(x0 + bw - h * 0.45, h); g.lineTo(x0 - h * 0.45, h); g.closePath(); g.fill();
+      }
+      break;
+    }
+    case "chocolate_falls": {
+      for (let band = 0; band < 4; band++) {
+        const y0 = h * (0.18 + band * 0.22);
+        g.globalAlpha = 0.16 + band * 0.03;
+        g.fillStyle = band % 2 === 0 ? th.accent1 : th.accent2;
+        g.beginPath(); g.moveTo(0, y0);
+        for (let x = 0; x <= w; x += w / 6) {
+          g.quadraticCurveTo(x + w / 12, y0 + (band % 2 === 0 ? 22 : -22), x + w / 6, y0);
+        }
+        g.lineTo(w, h); g.lineTo(0, h); g.closePath(); g.fill();
+      }
+      break;
+    }
+    case "cotton_candy_sky": {
+      // 柔和斜射陽光束
+      g.globalAlpha = 0.11; g.fillStyle = "#fff8dc";
+      for (let k = 0; k < 4; k++) {
+        g.beginPath(); g.moveTo(w * 0.1, 0); g.lineTo(w * (0.28 + k * 0.22), h); g.lineTo(w * (0.4 + k * 0.22), h); g.closePath(); g.fill();
+      }
+      g.globalAlpha = 0.24;
+      for (const [cx, cy, cs] of [[0.18, 0.22, 0.85], [0.82, 0.26, 0.95], [0.22, 0.86, 1.05], [0.78, 0.88, 1.0]]) {
+        drawCloud(cx * w, cy * h, r * cs, 0.28);
+      }
+      break;
+    }
+    case "crystal_rock_candy": {
+      g.globalAlpha = 0.22;
+      const spires = [[0.08, 0.86, 1.4, -0.18], [0.2, 0.92, 1.0, 0.12], [0.88, 0.88, 1.5, 0.16], [0.75, 0.93, 1.05, -0.1], [0.1, 0.26, 0.9, 0.25], [0.9, 0.24, 0.95, -0.22]];
+      spires.forEach(([xf, yf, sc, rot], k) => {
+        const cx = xf * w, cy = yf * h, cw = r * 0.8 * sc, ch = r * 2.1 * sc;
+        g.save(); g.translate(cx, cy); g.rotate(rot);
+        g.fillStyle = k % 2 === 0 ? th.accent1 : th.accent2;
+        g.beginPath(); g.moveTo(0, -ch); g.lineTo(cw, -ch * 0.25); g.lineTo(cw * 0.7, ch * 0.5); g.lineTo(-cw * 0.7, ch * 0.5); g.lineTo(-cw, -ch * 0.25); g.closePath(); g.fill();
+        g.fillStyle = "rgba(255,255,255,0.35)";
+        g.beginPath(); g.moveTo(0, -ch); g.lineTo(cw * 0.18, -ch * 0.2); g.lineTo(-cw * 0.1, ch * 0.4); g.lineTo(-cw, -ch * 0.25); g.closePath(); g.fill();
+        g.restore();
+      });
+      break;
+    }
+    case "jelly_waves": {
+      for (let k = 0; k < 5; k++) {
+        g.globalAlpha = 0.14; g.fillStyle = k % 2 === 0 ? th.accent1 : th.accent2;
+        const base = h * (0.14 + k * 0.19);
+        g.beginPath(); g.moveTo(0, base);
+        g.bezierCurveTo(w * 0.3, base - 34, w * 0.7, base + 34, w, base - 10);
+        g.lineTo(w, base + 46); g.bezierCurveTo(w * 0.7, base + 80, w * 0.3, base + 12, 0, base + 46); g.closePath(); g.fill();
+      }
+      break;
+    }
+    case "cupcake_carnival": {
+      g.globalAlpha = 0.24;
+      for (const [xf, yf, sc] of [[0.14, 0.84, 1.05], [0.86, 0.84, 1.05], [0.16, 0.24, 0.78], [0.84, 0.24, 0.78]]) {
+        const cx = xf * w, cy = yf * h, cr = r * sc;
+        g.fillStyle = th.accent2;
+        g.beginPath(); g.moveTo(cx - cr * 0.8, cy); g.lineTo(cx + cr * 0.8, cy); g.lineTo(cx + cr * 0.58, cy + cr * 0.95); g.lineTo(cx - cr * 0.58, cy + cr * 0.95); g.closePath(); g.fill();
+        g.fillStyle = th.accent1;
+        g.beginPath(); g.ellipse(cx, cy - cr * 0.12, cr * 0.9, cr * 0.55, 0, 0, TAU); g.fill();
+        g.beginPath(); g.ellipse(cx, cy - cr * 0.55, cr * 0.55, cr * 0.35, 0, 0, TAU); g.fill();
+        g.fillStyle = "#ff4d6d"; g.beginPath(); g.arc(cx, cy - cr * 0.92, cr * 0.2, 0, TAU); g.fill();
+      }
+      break;
+    }
+    case "starlight_nebula": {
+      for (const [xf, yf, sc, hasRing] of [[0.18, 0.24, 0.9, true], [0.84, 0.78, 1.25, true], [0.82, 0.22, 0.65, false], [0.16, 0.82, 0.8, false]]) {
+        const px = xf * w, py = yf * h, pr = r * sc;
+        g.globalAlpha = 0.24; g.fillStyle = hasRing ? th.accent1 : th.accent2;
+        g.beginPath(); g.arc(px, py, pr, 0, TAU); g.fill();
+        if (hasRing) {
+          g.strokeStyle = "#fff0b8"; g.lineWidth = pr * 0.16;
+          g.beginPath(); g.ellipse(px, py, pr * 1.65, pr * 0.38, -0.32, 0, TAU); g.stroke();
+        }
+      }
+      break;
+    }
+  }
+  // 頂部糖霜／裝飾條
+  g.globalAlpha = 0.42;
+  if (th.topTrim === "drip") {
+    g.fillStyle = th.dripColor;
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(w, 0); g.lineTo(w, 26);
+    for (let x = w; x >= 0; x -= w / 9) {
+      const dip = 22 + hashLv(s * 19 + Math.round(x)) * 34;
+      g.quadraticCurveTo(x - w / 18, dip, Math.max(0, x - w / 9), 20);
+    }
+    g.closePath(); g.fill();
+  } else if (th.topTrim === "cream") {
+    g.fillStyle = "rgba(255, 245, 250, 0.65)";
+    for (let x = 0; x <= w + 30; x += 34) { g.beginPath(); g.arc(x, 8, 22, 0, TAU); g.fill(); }
+  } else if (th.topTrim === "bunting") {
+    for (let k = 0; k < 10; k++) {
+      const x0 = (k / 10) * w, x1 = ((k + 1) / 10) * w;
+      g.fillStyle = k % 2 === 0 ? th.accent1 : th.accent2;
+      g.beginPath(); g.moveTo(x0, 0); g.lineTo(x1, 0); g.lineTo((x0 + x1) / 2, 26); g.closePath(); g.fill();
+    }
+  } else if (th.topTrim === "icicles") {
+    g.fillStyle = "rgba(210, 245, 255, 0.6)";
+    for (let x = 0; x < w; x += 26) {
+      const ih = 18 + hashLv(s * 23 + x) * 30;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 26, 0); g.lineTo(x + 13, ih); g.closePath(); g.fill();
+    }
+  } else if (th.topTrim === "aurora") {
+    const ag = g.createLinearGradient(0, 0, w, 65);
+    ag.addColorStop(0, th.accent1); ag.addColorStop(0.5, th.accent2); ag.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = ag; g.beginPath(); g.moveTo(0, 0); g.lineTo(w, 0); g.lineTo(w, 42); g.quadraticCurveTo(w * 0.5, 86, 0, 34); g.closePath(); g.fill();
+  } else {
+    for (let k = 0; k < 18; k++) {
+      g.fillStyle = CANDY[k % 6].base;
+      const cx = (k / 18) * w + 10, cy = 10 + (k % 3) * 10;
+      g.fillRect(cx, cy, 10, 5);
+    }
+  }
+  g.restore();
+}
+function renderStageStatic(g, th, w, h) {
+  const lg = g.createLinearGradient(0, 0, 0, h);
+  lg.addColorStop(0, th.bgTop); lg.addColorStop(0.52, th.bgMid); lg.addColorStop(1, th.bgBot);
+  g.fillStyle = lg; g.fillRect(0, 0, w, h);
+  const rg = g.createRadialGradient(w * 0.5, h * 0.25, 10, w * 0.5, h * 0.35, Math.max(w, h) * 0.72);
+  rg.addColorStop(0, "rgba(255,255,255,0.10)"); rg.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = rg; g.fillRect(0, 0, w, h);
+  drawStageScenery(g, th, w, h);
+}
+function drawStageAmbient(th) {
+  ctx.save();
+  for (let k = 0; k < 14; k++) {
+    const seedX = hashLv(th.stageIdx * 41 + k * 7), seedY = hashLv(th.stageIdx * 67 + k * 13);
+    if (th.ambient === "bubbles") {
+      const y = ((seedY * H - clock * (0.025 + (k % 3) * 0.008)) % H + H) % H;
+      const x = seedX * W + Math.sin(clock * 0.002 + k) * 12;
+      const rad = 4 + (k % 4) * 2.8;
+      ctx.globalAlpha = 0.20; ctx.strokeStyle = k % 2 === 0 ? th.accent1 : "#ffffff"; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.stroke();
+    } else if (th.ambient === "sparkles") {
+      const tw = Math.abs(Math.sin(clock * 0.003 + k * 1.3));
+      drawSparkle(seedX * W, seedY * H, 2.5 + 3.5 * tw, 0.14 + 0.45 * tw, k % 2 === 0 ? th.accent2 : "#ffffff");
+    } else if (th.ambient === "sprinkles") {
+      const y = (seedY * H + clock * (0.018 + (k % 3) * 0.006)) % H;
+      const x = seedX * W + Math.sin(clock * 0.0015 + k) * 10;
+      ctx.save(); ctx.globalAlpha = 0.26; ctx.translate(x, y); ctx.rotate(clock * 0.001 + k);
+      ctx.fillStyle = CANDY[k % 6].light; roundRectFill(ctx, -4, -1.6, 8, 3.2, 1.5); ctx.restore();
+    } else {
+      const y = (seedY * H + clock * (0.02 + (k % 3) * 0.007)) % H;
+      const x = seedX * W + Math.sin(clock * 0.002 + k) * 14;
+      ctx.globalAlpha = 0.24; ctx.fillStyle = "#ffffff";
+      ctx.beginPath(); ctx.arc(x, y, 2 + (k % 3) * 1.1, 0, TAU); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
 function drawBackground() {
+  if (mode === "campaign" && (scene === "game" || scene === "levelclear" || scene === "gameover")) {
+    const th = getStageTheme(level);
+    const key = th.stageIdx + "_" + W + "_" + H;
+    if (bgCache.key !== key) {
+      let cv = bgCache.canvas;
+      if (!cv && typeof document !== "undefined") cv = document.createElement("canvas");
+      if (cv && cv.getContext) {
+        cv.width = Math.max(1, Math.round(W)); cv.height = Math.max(1, Math.round(H));
+        const g = cv.getContext("2d");
+        if (g) { renderStageStatic(g, th, W, H); bgCache.canvas = cv; bgCache.key = key; }
+      }
+    }
+    if (bgCache.canvas && bgCache.key === key) ctx.drawImage(bgCache.canvas, 0, 0, W, H);
+    else renderStageStatic(ctx, th, W, H);
+    drawStageAmbient(th);
+    return;
+  }
   const lg = ctx.createLinearGradient(0, 0, 0, H);
   lg.addColorStop(0, "#3a1556"); lg.addColorStop(0.5, "#2a1140"); lg.addColorStop(1, "#160826");
   ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
@@ -3980,6 +4239,7 @@ function layout() {
   boardX = Math.round((W - boardPx) / 2);
   boardY = Math.round(topPad + hudH + (availH - boardPx) / 2);
   if (tile !== lastSpriteTile) { rebuildSprites(); lastSpriteTile = tile; } // 僅格子尺寸改變才重建精靈（避免網址列伸縮狂重繪）
+  bgCache.key = ""; // 尺寸變了 → 主題背景快取重建
   mapDecor = null;  // 尺寸變了 → 地圖裝飾重建
   for (let i = 0; i < N; i++) if (cells[i]) placeHome(i);
 }
@@ -4048,7 +4308,7 @@ if (typeof window !== "undefined") {
     get stoneBroken() { return stoneBroken; },
     get chocoBroken() { return chocoBroken; },
     get CAMPAIGN_LEVELS() { return CAMPAIGN_LEVELS; },
-    CHAPTERS, getLevelConfig, getChapter, getUnlockHint,
+    CHAPTERS, getLevelConfig, getChapter, getUnlockHint, getStageTheme,
     fishEnabled, crossEnabled, supernovaEnabled,
     lockRemaining, bombRemaining,
     get lockBroken() { return lockBroken; },
