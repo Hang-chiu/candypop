@@ -2149,6 +2149,32 @@ let banner = null, toast = null;
 let shake = { amp: 0, dur: 0, t: 0 };
 let confetti = null;
 
+// ---- 吉祥物「糖寶波波 Popo」與糖果樂園首頁素材 ----
+const ART = { menuBg: null, mascot: null };
+if (typeof Image !== "undefined") {
+  const loadArt = (src, key) => {
+    const img = new Image();
+    img.onload = () => { ART[key] = img; };
+    img.src = src;
+  };
+  loadArt("art/menu-bg.webp", "menuBg");
+  loadArt("art/mascot.webp", "mascot");
+}
+const MASCOT_LINES = ["好甜喔！🍬", "一起來消糖！✨", "衝向 1000 關！👑", "啵啵超好玩！💖", "糖果樂園歡迎你！🍭"];
+let mascotPoke = { t: -1, dur: 520, msg: "" };
+function menuLayout() {
+  const usableTop = SAFE.top + 38;
+  const usableBottom = H - SAFE.bottom - 26;
+  const span = Math.max(460, usableBottom - usableTop);
+  const titleY = usableTop + span * 0.11;
+  const mascotSize = clamp(Math.min(W * 0.44, span * 0.30), 130, 210);
+  const mascotX = W / 2;
+  const mascotY = titleY + 56 + mascotSize * 0.54;
+  const btnTop = Math.max(mascotY + mascotSize * 0.50 + 18, H * 0.51);
+  const statsY = btnTop + 216;
+  return { titleY, mascotX, mascotY, mascotSize, mascotR: mascotSize * 0.48, btnTop, statsY };
+}
+
 function addShake(amp, dur) { if (amp > shake.amp) { shake.amp = clamp(amp, 0, 22); shake.dur = dur; shake.t = 0; } }
 function spawnBurst(x, y, color) {
   const col = CANDY[clamp(color, 0, 5)] || CANDY[0];
@@ -2209,6 +2235,7 @@ function updateParticles(dt) {
   if (banner) { banner.t += dt; if (banner.t >= 950) banner = null; }
   if (toast) { toast.t += dt; if (toast.t >= 1200) toast = null; }
   if (mechanicBanner) { mechanicBanner.t += dt; if (mechanicBanner.t >= mechanicBanner.dur) mechanicBanner = null; }
+  if (mascotPoke.t >= 0) { mascotPoke.t += dt; if (mascotPoke.t >= mascotPoke.dur) mascotPoke.t = -1; }
   if (shake.amp > 0) { shake.t += dt; if (shake.t >= shake.dur) shake.amp = 0; }
   if (confetti) for (const c of confetti) { c.vy += 500 * s; c.sway += dt * 0.004; c.x += (c.vx + Math.sin(c.sway) * 30) * s; c.y += c.vy * s; c.rot += c.vr * s; }
 }
@@ -2254,6 +2281,18 @@ function onDown(e) {
   const p = evtPos(e); pointerActive = true;
   const btn = hitButton(p.x, p.y);
   if (btn) { pressBegin(btn.id); handleButton(btn); return; }
+  if (scene === "menu") {
+    const ml = menuLayout();
+    const dx = p.x - ml.mascotX, dy = p.y - ml.mascotY;
+    if (dx * dx + dy * dy <= ml.mascotR * ml.mascotR) {
+      mascotPoke.t = 0;
+      mascotPoke.msg = choice(MASCOT_LINES);
+      sfxPop(4, 5); haptic(18);
+      spawnBurst(ml.mascotX, ml.mascotY - ml.mascotSize * 0.1, randInt(0, 5));
+      floaters.push({ x: ml.mascotX, y: ml.mascotY - ml.mascotSize * 0.52, vy: -42, txt: mascotPoke.msg, t: 0, dur: 1050, color: "#fff0b8", size: 18 });
+      return;
+    }
+  }
   if (scene === "map") {
     mapWasCoasting = Math.abs(mapVel) > 0.12;
     mapVel = 0;
@@ -2447,10 +2486,11 @@ function uiButtons() {
   const cx = W / 2;
   const soundBtn = { id: "sound", x: W - 52 - SAFE.right, y: SAFE.top + 12, w: 40, h: 40, label: soundOn ? "🔊" : "🔇", icon: true };
   if (scene === "menu") {
-    list.push({ id: "run", x: cx - 130, y: H * 0.46, w: 260, h: 70, label: "🍬 糖果肉鴿", primary: true });
-    list.push({ id: "campaign", x: cx - 130, y: H * 0.46 + 86, w: 126, h: 50, label: "闖關", small: true });
-    list.push({ id: "endless", x: cx + 4, y: H * 0.46 + 86, w: 126, h: 50, label: "無盡 ♾", small: true });
-    list.push({ id: "help", x: cx - 130, y: H * 0.46 + 148, w: 260, h: 44, label: "玩法說明" });
+    const ml = menuLayout();
+    list.push({ id: "run", x: cx - 130, y: ml.btnTop, w: 260, h: 66, label: "🍬 糖果肉鴿", primary: true });
+    list.push({ id: "campaign", x: cx - 130, y: ml.btnTop + 80, w: 126, h: 50, label: "闖關", small: true });
+    list.push({ id: "endless", x: cx + 4, y: ml.btnTop + 80, w: 126, h: 50, label: "無盡 ♾", small: true });
+    list.push({ id: "help", x: cx - 130, y: ml.btnTop + 142, w: 260, h: 44, label: "玩法說明" });
     list.push(soundBtn);
   } else if (scene === "map") {
     list.push({ id: "menu", x: SAFE.left + 12, y: SAFE.top + 12, w: 78, h: 38, label: "‹ 返回", small: true });
@@ -3331,32 +3371,116 @@ function drawStars(cx, cy, n, size) {
 }
 
 // ---------- 各場景覆蓋 ----------
+function drawMenuBackground() {
+  if (ART.menuBg && ART.menuBg.width > 0 && ART.menuBg.height > 0) {
+    const iw = ART.menuBg.width, ih = ART.menuBg.height;
+    const scale = Math.max(W / iw, H / ih);
+    const dw = iw * scale, dh = ih * scale;
+    ctx.drawImage(ART.menuBg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+  } else {
+    const lg = ctx.createLinearGradient(0, 0, 0, H);
+    lg.addColorStop(0, "#ffb8de"); lg.addColorStop(0.45, "#ffd7b8"); lg.addColorStop(0.75, "#c59bf0"); lg.addColorStop(1, "#62349e");
+    ctx.fillStyle = lg; ctx.fillRect(0, 0, W, H);
+  }
+  // 輕柔飄浮棉花糖雲
+  for (let k = 0; k < 4; k++) {
+    const span = W + 220;
+    const x = ((k * 0.28 * W + clock * (0.008 + k * 0.002)) % span) - 110;
+    const y = SAFE.top + 54 + (k % 2) * 38;
+    drawCloud(x, y, 22 + (k % 3) * 6, 0.32);
+  }
+  // 糖粉星塵閃爍
+  for (let k = 0; k < 16; k++) {
+    const xf = hashLv(k + 501), yf = 0.08 + hashLv(k + 601) * 0.72;
+    const tw = Math.abs(Math.sin(clock * 0.0028 + k * 1.1));
+    drawSparkle(xf * W, yf * H, 2.5 + 3.5 * tw, 0.2 + 0.65 * tw, k % 2 === 0 ? "#ffffff" : "#fff0b0");
+  }
+  // 下半柔暗糖漿底幕（讓按鈕與文字在亮麗樂園上依然極度清晰）
+  const scrim = ctx.createLinearGradient(0, H * 0.42, 0, H);
+  scrim.addColorStop(0, "rgba(38, 12, 66, 0)");
+  scrim.addColorStop(0.32, "rgba(38, 12, 66, 0.56)");
+  scrim.addColorStop(1, "rgba(22, 8, 38, 0.86)");
+  ctx.fillStyle = scrim; ctx.fillRect(0, H * 0.42, W, H * 0.58);
+}
+function drawMascot(cx, cy, size, pokeT) {
+  const bob = Math.sin(clock * 0.0032) * (size * 0.028);
+  const breathe = 1 + Math.sin(clock * 0.0032 + 0.6) * 0.025;
+  let jx = 0, jy = 0, jRot = Math.sin(clock * 0.0018) * 0.03, sx = 2 - breathe, sy = breathe;
+  if (pokeT >= 0) {
+    const p = clamp01(pokeT / mascotPoke.dur);
+    const jump = Math.sin(p * Math.PI);
+    jy = -jump * size * 0.14;
+    jRot = Math.sin(p * Math.PI * 3) * 0.14 * (1 - p);
+    const sq = 1 + Math.sin(p * Math.PI * 2.5) * 0.14 * (1 - p);
+    sx *= sq; sy *= (2 - sq);
+  }
+  ctx.save();
+  // 腳下柔光底座
+  const glow = ctx.createRadialGradient(cx, cy + size * 0.42, size * 0.04, cx, cy + size * 0.42, size * 0.42);
+  glow.addColorStop(0, "rgba(255, 220, 245, 0.65)");
+  glow.addColorStop(0.55, "rgba(255, 140, 200, 0.25)");
+  glow.addColorStop(1, "rgba(255, 140, 200, 0)");
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.ellipse(cx, cy + size * 0.42, size * 0.42, size * 0.13, 0, 0, TAU); ctx.fill();
+
+  ctx.translate(cx + jx, cy + bob + jy);
+  ctx.rotate(jRot);
+  ctx.scale(sx, sy);
+  if (ART.mascot && ART.mascot.width > 0 && ART.mascot.height > 0) {
+    const ratio = ART.mascot.width / ART.mascot.height;
+    const dh = size, dw = size * ratio;
+    ctx.shadowColor = "rgba(70, 15, 65, 0.35)"; ctx.shadowBlur = 16; ctx.shadowOffsetY = 6;
+    ctx.drawImage(ART.mascot, -dw / 2, -dh / 2, dw, dh);
+  } else {
+    // 圖片載入中退回可愛矢量糖果球
+    ctx.fillStyle = "#ff7eb3"; ctx.beginPath(); ctx.arc(0, 0, size * 0.34, 0, TAU); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(-size * 0.1, -size * 0.04, size * 0.05, 0, TAU); ctx.arc(size * 0.1, -size * 0.04, size * 0.05, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
 function drawMenu() {
-  drawBackground();
+  drawMenuBackground();
+  const ml = menuLayout();
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   // 標題
-  const ty = H * 0.26;
-  ctx.save(); ctx.translate(W / 2, ty);
-  const bob = Math.sin(clock * 0.002) * 4; ctx.translate(0, bob);
+  ctx.save(); ctx.translate(W / 2, ml.titleY);
+  const bob = Math.sin(clock * 0.002) * 3.5; ctx.translate(0, bob);
   const tsize = Math.min(54, W * 0.13);
   ctx.font = "bold " + tsize + "px -apple-system, system-ui, 'PingFang TC', 'Microsoft JhengHei', sans-serif";
   ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
-  ctx.shadowColor = "rgba(255,77,141,0.6)"; ctx.shadowBlur = 20;
+  ctx.shadowColor = "rgba(130,20,85,0.65)"; ctx.shadowBlur = 16;
   const w1 = ctx.measureText("糖果").width, w2 = ctx.measureText("消消樂").width;
   const totalW = w1 + w2, sx = -totalW / 2, baseY = 0;
+  ctx.lineWidth = 7; ctx.strokeStyle = "#5c164e";
+  ctx.strokeText("糖果", sx, baseY); ctx.strokeText("消消樂", sx + w1, baseY);
   ctx.fillStyle = "#fff"; ctx.fillText("糖果", sx, baseY);
   const g = ctx.createLinearGradient(sx + w1, 0, sx + totalW, 0); g.addColorStop(0, "#ff7eb3"); g.addColorStop(1, "#ffd34d");
   ctx.fillStyle = g; ctx.fillText("消消樂", sx + w1, baseY);
   ctx.shadowBlur = 0; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = "20px -apple-system, system-ui, sans-serif"; ctx.fillStyle = "#e9c8ff";
-  ctx.fillText("Candy Pop · 限時三消", 0, 40);
+  // 副標膠囊
+  const sub = "🍬 Candy Pop · 1000 關糖果樂園";
+  ctx.font = "bold 13px -apple-system, system-ui, 'PingFang TC', sans-serif";
+  const sw = ctx.measureText(sub).width + 26;
+  roundRectPath(-sw / 2, 18, sw, 26, 13);
+  ctx.fillStyle = "rgba(64, 22, 92, 0.72)"; ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.45)"; ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = "#fff0fa"; ctx.fillText(sub, 0, 31);
   ctx.restore();
-  // 裝飾糖果
-  for (let i = 0; i < 5; i++) { const cand = { color: i, special: SP.NONE, px: 0, py: 0, scale: 1, sx: 1, sy: 1, rot: Math.sin(clock * 0.001 + i) * 0.2, alpha: 1, pulse: i }; const x = W / 2 + (i - 2) * tile * 1.1, y = H * 0.4; cand.px = x; cand.py = y + Math.sin(clock * 0.003 + i) * 6; drawCandyAt(cand, 0, 0); }
+
+  // 可愛吉祥物「糖寶波波 Popo」（可點擊互動）
+  drawMascot(ml.mascotX, ml.mascotY, ml.mascotSize, mascotPoke.t);
+
   drawButtons();
-  // 最佳成績
-  ctx.font = "14px -apple-system, system-ui, sans-serif"; ctx.fillStyle = "#cdbce0"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillText("闖關 " + Math.min(save.unlocked, CAMPAIGN_LEVELS) + "/" + CAMPAIGN_LEVELS + "　·　★ " + save.totalStars + "/" + (CAMPAIGN_LEVELS * 3) + "　·　無盡最高 " + save.endlessBest.toLocaleString(), W / 2, H * 0.50 + 222);
+  // 最佳成績膠囊
+  const statsTxt = "闖關 " + Math.min(save.unlocked, CAMPAIGN_LEVELS) + "/" + CAMPAIGN_LEVELS + "　·　★ " + save.totalStars + "/" + (CAMPAIGN_LEVELS * 3) + "　·　無盡最高 " + save.endlessBest.toLocaleString();
+  ctx.font = "bold 12px -apple-system, system-ui, 'PingFang TC', sans-serif";
+  const stW = Math.min(W - 24, ctx.measureText(statsTxt).width + 26);
+  roundRectPath(W / 2 - stW / 2, ml.statsY - 14, stW, 28, 14);
+  ctx.fillStyle = "rgba(28, 10, 48, 0.68)"; ctx.fill();
+  ctx.fillStyle = "#f2dfff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(statsTxt, W / 2, ml.statsY);
+  // 首頁互動粒子與氣泡文字
+  drawParticles(0, 0);
+  drawFloaters(0, 0);
 }
 function drawHelp() {
   drawBackground();
@@ -3397,6 +3521,7 @@ function drawLevelClear() {
   const last = level >= CAMPAIGN_LEVELS;
   const pw = Math.min(W - 36, 320), px = (W - pw) / 2, py = H * 0.24, ph = (H * 0.64 + (last ? 70 : 140)) - py;
   jellyPanel(px, py, pw, ph, 30);
+  drawMascot(W / 2, py - 10, 74, -1);
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.font = "bold 40px -apple-system, system-ui, sans-serif"; ctx.fillStyle = "#fff";
   ctx.shadowColor = "rgba(255,210,80,0.7)"; ctx.shadowBlur = 18;
