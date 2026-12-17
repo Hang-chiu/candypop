@@ -323,6 +323,42 @@ function sfxTick(low) { tone({ type: "square", freq: low ? 880 : 660, dur: 70, a
 function sfxTap() { tone({ type: "sine", freq: 440, glideTo: 660, dur: 60, attack: 1, sustain: 1, release: 40, gain: 0.2 }); }
 function sfxInvalid() { tone({ type: "square", freq: 200, glideTo: 150, dur: 140, attack: 2, sustain: 1, release: 60, gain: 0.18, filter: { type: "lowpass", freq: 900 } }); }
 function sfxGameOver() { tone({ type: "sawtooth", freq: 330, glideTo: 110, dur: 700, attack: 6, sustain: 1, release: 200, gain: 0.25, filter: { type: "lowpass", freq: 1400 } }); }
+// Candy Crush 材質與事件細節音效
+let lastLandSfxAt = -9999;
+function sfxJelly() {
+  if (!AC || !soundOn) return;
+  tone({ type: "sine", freq: 240, glideTo: 520, attack: 3, decay: 65, dur: 85, gain: 0.15 });
+  tone({ type: "triangle", freq: 380, glideTo: 620, attack: 2, decay: 45, dur: 60, gain: 0.08, delay: 18 });
+}
+function sfxIceCrack() {
+  if (!AC || !soundOn) return;
+  tone({ type: "triangle", freq: 1950, glideTo: 2700, attack: 1, decay: 42, dur: 55, gain: 0.14, filter: { type: "highpass", freq: 1400 } });
+  tone({ type: "sine", freq: 2950, glideTo: 2300, attack: 1, decay: 38, dur: 48, gain: 0.10, delay: 16 });
+  noiseBurst({ dur: 38, filterType: "highpass", filterFreq: 4200, gain: 0.13 });
+}
+function sfxBlockerHit() {
+  if (!AC || !soundOn) return;
+  tone({ type: "triangle", freq: 150, glideTo: 72, attack: 2, decay: 75, dur: 95, gain: 0.20, filter: { type: "lowpass", freq: 520 } });
+  noiseBurst({ dur: 55, filterType: "bandpass", filterFreq: 1400, Q: 1.8, gain: 0.15, delay: 4 });
+}
+function sfxSpecialCreate() {
+  if (!AC || !soundOn) return;
+  [659.25, 880, 1318.51].forEach((f, idx) => {
+    tone({ type: "triangle", freq: f, attack: 2, decay: 75, dur: 95, gain: 0.13, delay: idx * 34 });
+  });
+}
+function sfxFirework() {
+  if (!AC || !soundOn) return;
+  tone({ type: "sine", freq: 520, glideTo: 1620, attack: 8, decay: 120, dur: 150, gain: 0.16 });
+  noiseBurst({ dur: 150, filterType: "highpass", filterFreq: 2800, gain: 0.14, delay: 110 });
+  chord([1046.5, 1318.51, 1567.98], { type: "triangle", attack: 4, decay: 120, dur: 180, gain: 0.11, delay: 115 });
+}
+function sfxCandyLand() {
+  if (!AC || !soundOn) return;
+  if (clock - lastLandSfxAt < 55) return;
+  lastLandSfxAt = clock;
+  tone({ type: "sine", freq: 190, glideTo: 135, attack: 1, decay: 24, dur: 32, gain: 0.045, filter: { type: "lowpass", freq: 600 } });
+}
 function haptic(p) { if (navigator.vibrate) { try { navigator.vibrate(p); } catch (e) {} } }
 
 // ============================================================
@@ -356,7 +392,7 @@ function bgmEnsure() {            // 必須在使用者手勢中呼叫（onDown/
 // ============================================================
 //  連消口白 Voiceover（6 階遞增嗨度 + BGM 自動壓低 + 音階點綴）
 // ============================================================
-const VO_FILES = { 1: "audio/vo_1.mp3", 2: "audio/vo_2.mp3", 3: "audio/vo_3.mp3", 4: "audio/vo_4.mp3", 5: "audio/vo_5.mp3", 6: "audio/vo_6.mp3" };
+const VO_FILES = { 1: "audio/vo_1.mp3", 2: "audio/vo_2.mp3", 3: "audio/vo_3.mp3", 4: "audio/vo_4.mp3", 5: "audio/vo_5.mp3", 6: "audio/vo_6.mp3", sugar_crush: "audio/vo_sugar_crush.mp3" };
 const vo = { buffers: {}, fetching: {}, activeSrc: null, lastTier: 0, lastPlayAt: -9999, duckMs: 0 };
 function voLoad() {
   if (!AC || typeof fetch !== "function") return;
@@ -387,15 +423,17 @@ function sfxHypeStinger(tier) {
   });
 }
 function playVoiceCallout(tier) {
-  tier = clamp(tier, 1, 6);
+  const isSpecialKey = typeof tier === "string";
+  const numTier = isSpecialKey ? 6 : clamp(tier, 1, 6);
+  const key = isSpecialKey ? tier : numTier;
   if (!soundOn) return;
-  if (tier <= vo.lastTier && (clock - vo.lastPlayAt) < 750) return;
-  vo.lastTier = tier;
+  if (!isSpecialKey && numTier <= vo.lastTier && (clock - vo.lastPlayAt) < 750) return;
+  if (!isSpecialKey) vo.lastTier = numTier;
   vo.lastPlayAt = clock;
-  vo.duckMs = 950;
-  sfxHypeStinger(tier);
+  vo.duckMs = isSpecialKey ? 1100 : 950;
+  sfxHypeStinger(numTier);
   if (!AC) return;
-  const buf = vo.buffers[tier];
+  const buf = vo.buffers[key];
   if (!buf) return;
   if (vo.activeSrc) {
     try { vo.activeSrc.stop(); } catch (e) {}
@@ -405,7 +443,7 @@ function playVoiceCallout(tier) {
   const src = AC.createBufferSource();
   src.buffer = buf;
   const g = AC.createGain();
-  g.gain.value = clamp(0.85 + tier * 0.05, 0.9, 1.15);
+  g.gain.value = clamp(0.85 + numTier * 0.05, 0.9, 1.15);
   src.connect(g); g.connect(master);
   src.onended = () => { if (vo.activeSrc === src) vo.activeSrc = null; };
   vo.activeSrc = src;
@@ -497,6 +535,10 @@ let colorCollected = new Array(NUM_COLORS_MAX).fill(0);
 let conveyors = [], portals = [], portalInMap = {};
 let bossRewardText = "";
 let mechanicBanner = null;
+let levelIntroBanner = null;
+let popoCharge = 0;         // 吉祥物「波波糖果雨」充能（0..100）
+let sugarCrushActive = false;
+let hudBarPulse = 0;
 let mapScroll = 0;          // 世界地圖捲動位移
 let boosters = {};          // 本局道具庫存（從 save 複製）
 let boosterMode = null;     // 進行中的瞄準型道具：'hammer' | 'color'
@@ -883,6 +925,7 @@ function fallTo(cand, r) {
   const depth = clamp(0.10 + (dist / tile) * 0.03, 0.10, 0.26);
   return tween(cand, { py: ty }, dur, Ease.inQuad).then(() => {
     cand.sy = 1 - depth; cand.sx = 1 + depth * 0.6;
+    if (scene === "game") sfxCandyLand();
     tween(cand, { sy: 1, sx: 1 }, 170, Ease.outBack2);
   });
 }
@@ -891,11 +934,17 @@ function fallTo(cand, r) {
 function breakIceNeighbors(i) {
   const r = rowOf(i), c = colOf(i);
   const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  let hit = false;
   for (const [dr, dc] of nb) {
     const rr = r + dr, cc = c + dc; if (!inBounds(rr, cc)) continue;
     const k = idx(rr, cc), cand = cells[k];
-    if (cand && cand.frozen > 0) { cand.frozen = Math.max(0, cand.frozen - 1); iceBroken++; spawnIce(homeX(cc), homeY(rr)); }
+    if (cand && cand.frozen > 0) {
+      cand.frozen = Math.max(0, cand.frozen - 1); iceBroken++; hit = true;
+      spawnIce(homeX(cc), homeY(rr));
+      if (cand.frozen === 0) spawnObjFlyer(cc, rr, "#8fe7ff");
+    }
   }
+  return hit;
 }
 // 真正會被「消掉」的格數（排除水果/冰/固定方塊/未解鎖格）— 給計分/續命用，避免灌水
 function countRemovable(set) {
@@ -904,60 +953,91 @@ function countRemovable(set) {
   return n;
 }
 function removeBlocker(i, power) {
-  const cand = cells[i]; if (!cand || !cand.block) return;
-  if (cand.block === "wall") return;             // 牆壁：堅不可摧
+  const cand = cells[i]; if (!cand || !cand.block) return false;
+  if (cand.block === "wall") return false;       // 牆壁：堅不可摧
   const dmg = power || 1;
   cand.hp = (cand.hp || 1) - dmg;
   if (cand.hp > 0) {
     blockerSpark(homeX(colOf(i)), homeY(rowOf(i)), cand.block);
     cand.scale = 0.85; tween(cand, { scale: 1 }, 180, Ease.outBack2);
-    return;
+    return true;
   }
-  if (cand.block === "choco") { chocoBroken++; chocoClearedThisTurn = true; } else stoneBroken++;
-  blockerSpark(homeX(colOf(i)), homeY(rowOf(i)), cand.block);
+  const kind = cand.block;
+  if (kind === "choco") { chocoBroken++; chocoClearedThisTurn = true; } else stoneBroken++;
+  blockerSpark(homeX(colOf(i)), homeY(rowOf(i)), kind);
+  spawnObjFlyer(colOf(i), rowOf(i), kind === "choco" ? "#c98548" : "#cfd4df");
   cells[i] = null;
+  return true;
 }
 function damageBlockerNeighbors(i) {
   const r = rowOf(i), c = colOf(i);
+  let hit = false;
   for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const rr = r + dr, cc = c + dc; if (!inBounds(rr, cc)) continue;
-    if (isBlocker(cells[idx(rr, cc)])) removeBlocker(idx(rr, cc), 1);
+    if (isBlocker(cells[idx(rr, cc)]) && removeBlocker(idx(rr, cc), 1)) hit = true;
   }
+  return hit;
 }
 function applyCleared(set, power, protectSpawns) {
   const dmg = power || 1;
   const toClear = [];
   const mysteryReveals = [];
+  let hitIce = false, hitBlocker = false, hitJelly = false;
   for (const i of set) {
     const cand = cells[i];
     if (!cand) continue;
     if (cand.ingredient) continue;                 // 水果不被消除（要靠掉到底部）
-    if (cand.block) { removeBlocker(i, dmg); continue; } // 爆破直接命中固定方塊 → 扣血/破壞
+    if (cand.block) { if (removeBlocker(i, dmg)) hitBlocker = true; continue; } // 爆破直接命中固定方塊 → 扣血/破壞
     if (cand.locked) {
-      cand.locked = false; lockBroken++;
+      cand.locked = false; lockBroken++; hitBlocker = true;
       blockerSpark(homeX(colOf(i)), homeY(rowOf(i)), "stone");
+      spawnObjFlyer(colOf(i), rowOf(i), "#dcb4ff");
       if (dmg < 2) continue;
     }
     if (cand.frozen > 0) {
       const lost = Math.min(cand.frozen, dmg);
       cand.frozen -= lost;
-      iceBroken += lost;
+      iceBroken += lost; hitIce = true;
       spawnIce(homeX(colOf(i)), homeY(rowOf(i)));
+      if (cand.frozen === 0) spawnObjFlyer(colOf(i), rowOf(i), "#8fe7ff");
       continue;                                    // 冰吸收這次消除，糖留著
+    }
+    // 包裝糖果二段連爆：第 1 次 3×3 炸裂後先留場蓄勢（wrappedArmed），重力落定後再第 2 次 3×3 引爆
+    if (cand.special === SP.WRAPPED && !cand.wrappedArmed && !cand.wrappedSpent && dmg < 2 && !sugarCrushActive && (!protectSpawns || !protectSpawns.has(i))) {
+      if (jelly[i] > 0) {
+        jelly[i] = Math.max(0, jelly[i] - dmg); hitJelly = true;
+        spawnObjFlyer(colOf(i), rowOf(i), "#d49bff");
+      }
+      cand.wrappedArmed = true; cand.scale = 1.22; cand.alpha = 1; cand.sx = 1; cand.sy = 1; cand.rot = 0;
+      spawnBurst(homeX(colOf(i)), homeY(rowOf(i)), cand.color);
+      continue;
     }
     toClear.push(i);
   }
-  for (const i of toClear) { breakIceNeighbors(i); damageBlockerNeighbors(i); } // 消除波及→破鄰格冰/方塊
+  for (const i of toClear) {
+    if (breakIceNeighbors(i)) hitIce = true;
+    if (damageBlockerNeighbors(i)) hitBlocker = true;
+  }
+  const collectTargetColors = new Set(levelObjs.filter((o) => o.type === OBJ.COLLECT).map((o) => o.color));
   for (const i of toClear) {
     const cand = cells[i];
-    if (jelly[i] > 0) jelly[i] = Math.max(0, jelly[i] - dmg);
+    if (jelly[i] > 0) {
+      jelly[i] = Math.max(0, jelly[i] - dmg); hitJelly = true;
+      spawnObjFlyer(colOf(i), rowOf(i), "#d49bff");
+    }
     if (cand) {
-      if (cand.color >= 0 && cand.color < NUM_COLORS_MAX) colorCollected[cand.color]++;
-      if (cand.bomb > 0) bombsDefused++;
+      if (cand.color >= 0 && cand.color < NUM_COLORS_MAX) {
+        colorCollected[cand.color]++;
+        if (collectTargetColors.has(cand.color) && CANDY[cand.color]) spawnObjFlyer(colOf(i), rowOf(i), CANDY[cand.color].light);
+      }
+      if (cand.bomb > 0) { bombsDefused++; hitBlocker = true; spawnObjFlyer(colOf(i), rowOf(i), "#ffd34d"); }
       if (cand.mystery && (!protectSpawns || !protectSpawns.has(i))) mysteryReveals.push({ i, color: cand.color >= 0 ? cand.color : randColor() });
     }
     cells[i] = null;
   }
+  if (hitJelly) sfxJelly();
+  if (hitIce) sfxIceCrack();
+  if (hitBlocker) sfxBlockerHit();
   // 驚喜禮盒：65% 開出隨機特殊糖、35% 變成小障礙（或加時/普通糖）
   for (const mr of mysteryReveals) {
     const roll = Math.random();
@@ -1006,6 +1086,7 @@ function collectBottomIngredients() {
     const i = idx(ROWS - 1, c), cand = cells[i];
     if (cand && cand.ingredient) {
       spawnBurst(homeX(c), homeY(ROWS - 1), 0); spawnBurst(homeX(c), homeY(ROWS - 1), 3);
+      spawnObjFlyer(c, ROWS - 1, "#ff7d96");
       floaters.push({ x: homeX(c), y: homeY(ROWS - 1), vy: -0.9 * tile, txt: "🍒", t: 0, dur: 700, color: "#fff", size: 26 });
       cells[i] = null; ingredientsCollected++; n++;
       sfxPop(2);
@@ -1311,17 +1392,55 @@ async function attemptSwap(ia, ib) {
   }
 }
 
+async function detonateArmedWrapped(armedIdxs, c, ep) {
+  for (const k of armedIdxs) {
+    if (cells[k]) { cells[k].wrappedArmed = false; cells[k].wrappedSpent = true; }
+  }
+  await wait(90);
+  if (ep != null && ep !== epoch) return;
+  const res = resolveActivations(armedIdxs);
+  const removed = countRemovable(res.cleared);
+  let gained = Math.round(removed * BASE_CANDY * cascadeMult(c));
+  for (const i of res.activated) { const sp = cells[i] ? cells[i].special : SP.NONE; gained += ACTIVATE_BONUS[sp] || 0; }
+  let sx = 0, sy = 0; for (const i of res.cleared) { sx += homeX(colOf(i)); sy += homeY(rowOf(i)); }
+  addScore(gained, sx / (res.cleared.size || 1), sy / (res.cleared.size || 1), c);
+  addEndlessTime(removed);
+  addPopoCharge(removed, res.activated.size);
+  if (mode === "run") runScoreEvent(res.cleared, res.activated, c);
+  playFX(res.fx);
+  sfxWrapped();
+  sfxPop(c, removed);
+  haptic([0, 35, 30, 35]);
+  triggerHypeCallout(c, removed);
+  addShake(8, 240);
+  await animatePops(res.cleared);
+  if (ep != null && ep !== epoch) return;
+  applyCleared(res.cleared, res.power);
+  await collapseRefillCollect(ep);
+}
+
 async function runCascadeLoop(startC, ep) {
   let c = startC;
   while (true) {
     const groups = findMatches();
-    if (groups.length === 0) break;
-    await processMatchGroups(groups, c, ep);
-    if (ep !== epoch) return;
-    await collapseRefillCollect(ep);
-    if (ep !== epoch) return;
-    if (c === 1) swapCells = null; // 僅首層使用交換定位
-    c++;
+    if (groups.length > 0) {
+      await processMatchGroups(groups, c, ep);
+      if (ep !== epoch) return;
+      await collapseRefillCollect(ep);
+      if (ep !== epoch) return;
+      if (c === 1) swapCells = null; // 僅首層使用交換定位
+      c++;
+      continue;
+    }
+    const armedIdxs = [];
+    for (let k = 0; k < N; k++) if (cells[k] && cells[k].wrappedArmed) armedIdxs.push(k);
+    if (armedIdxs.length > 0) {
+      await detonateArmedWrapped(armedIdxs, c, ep);
+      if (ep !== epoch) return;
+      c++;
+      continue;
+    }
+    break;
   }
   swapCells = null;
 }
@@ -1349,11 +1468,13 @@ async function processMatchGroups(groups, c, ep) {
   const n = cleared.size || 1;
   addScore(gained, sx / n, sy / n, c);
   addEndlessTime(removed);   // 無盡模式：消除續命
+  addPopoCharge(removed, res.activated.size);
   if (mode === "run") runScoreEvent(cleared, res.activated, c);   // 肉鴿：甜度×倍率計分
 
   // FX + 音效 + 觸覺
   playFX(res.fx);
   sfxPop(c, removed);
+  if (spawns.length > 0) sfxSpecialCreate();
   if (res.fx.some((f) => f.kind === "beam")) sfxStriped();
   if (res.fx.some((f) => f.kind === "ring")) sfxWrapped();
   if (res.fx.some((f) => f.kind === "fish")) sfxTap();
@@ -1374,6 +1495,7 @@ async function processMatchGroups(groups, c, ep) {
     let cand = cells[s.idx];
     if (!cand) { cand = mk(s.color, SP.NONE); cells[s.idx] = cand; placeHome(s.idx); }
     cand.special = s.special;
+    cand.wrappedArmed = false; cand.wrappedSpent = false;
     cand.color = s.special === SP.COLORBOMB ? COLORLESS : s.color;
     cand.scale = 0.2; cand.alpha = 1;
     tween(cand, { scale: 1 }, 260, Ease.outBack2);
@@ -1388,6 +1510,12 @@ async function animatePops(clearedSet) {
     if (cand.block) { if (cand.block !== "wall" && (cand.hp || 1) <= 1) tween(cand, { scale: 0, alpha: 0 }, 150, Ease.inCubic); continue; } // 方塊縮小消失
     if (cand.frozen > 0 || cand.locked) {                    // 冰/鎖被打到：閃一下不消失
       tween(cand, { scale: 1.12 }, 80, Ease.outCubic).then(() => { if (cells[i] === cand) tween(cand, { scale: 1 }, 120, Ease.outBack2); });
+      continue;
+    }
+    if (cand.special === SP.WRAPPED && !cand.wrappedArmed && !cand.wrappedSpent && !sugarCrushActive) {
+      tween(cand, { scale: 1.24, sx: 1.12, sy: 0.9 }, 85, Ease.outCubic).then(() => {
+        if (cells[i] === cand) tween(cand, { scale: 1.06, sx: 1, sy: 1 }, 100, Ease.outBack2);
+      });
       continue;
     }
     spawnBurst(homeX(colOf(i)), homeY(rowOf(i)), cand.color);
@@ -1435,6 +1563,16 @@ async function resolveCombo(ia, ib, ep) {
   const transform = [];
 
   const sa = A.special, sb = B.special;
+  A.wrappedSpent = true; B.wrappedSpent = true;
+  // 特殊糖合體前搖：聚合放大蓄能
+  sfxSpecialCreate();
+  const isGiantSW = (isStriped(sa) && isWrapped(sb)) || (isWrapped(sa) && isStriped(sb));
+  const windScale = isGiantSW ? 1.85 : 1.45;
+  await Promise.all([
+    tween(A, { px: homeX(pc), py: homeY(pr), scale: windScale }, 110, Ease.outBack2),
+    tween(B, { px: homeX(pc), py: homeY(pr), scale: windScale }, 110, Ease.outBack2),
+  ]);
+  if (ep != null && ep !== epoch) return;
   const bombIdx = isBomb(sa) ? ia : ib;   // 顏色炸彈所在格（轉化型組合要壓制它、放行夥伴）
   if ((isBomb(sa) && isBomb(sb)) || (isNova(sa) && isNova(sb)) || (isNova(sa) && isBomb(sb)) || (isBomb(sa) && isNova(sb))) {
     for (let i = 0; i < N; i++) cleared.add(i);
@@ -1550,6 +1688,7 @@ async function resolveCombo(ia, ib, ep) {
   const n2 = finalCleared.size || 1;
   addScore(gained, sx / n2, sy / n2, 4);
   addEndlessTime(comboRemoved);
+  addPopoCharge(comboRemoved, res.activated.size + 1);
   if (mode === "run") runScoreEvent(finalCleared, res.activated, 1);   // 肉鴿：特殊糖組合計分
 
   playFX(res.fx);
@@ -1684,14 +1823,14 @@ function stepChameleons() {
 async function finishTurn(ep) {
   const myEp = ep != null ? ep : epoch;
   if (mode === "run") { busy = false; idleTime = 0; hintShown = false; runFinishTurn(); return; }
-  if (objectiveMet()) { busy = false; onLevelClear(); return; }
+  if (objectiveMet()) { await runSugarCrush(myEp); return; }
   if (mode === "endless") maybeEndlessRamp();
 
   if (mode === "campaign") {
     if (conveyors.length) {
       await stepConveyors(myEp);
       if (myEp !== epoch) return;
-      if (objectiveMet()) { busy = false; onLevelClear(); return; }
+      if (objectiveMet()) { await runSugarCrush(myEp); return; }
     }
     tickBombs();
     if (timeLeft <= 0) { busy = false; onTimeUp(); return; }
@@ -1699,7 +1838,7 @@ async function finishTurn(ep) {
     if (findMatches().length > 0) {
       await runCascadeLoop(2, myEp);
       if (myEp !== epoch) return;
-      if (objectiveMet()) { busy = false; onLevelClear(); return; }
+      if (objectiveMet()) { await runSugarCrush(myEp); return; }
     }
   }
 
@@ -1755,13 +1894,63 @@ function hasAnyValidMove() {
   }
   return false;
 }
+function maxLineRunAt(i) {
+  const r = rowOf(i), c = colOf(i), col = matchable(i);
+  if (col === null) return 0;
+  let h = 1, v = 1, k;
+  for (k = c - 1; k >= 0 && matchable(idx(r, k)) === col; k--) h++;
+  for (k = c + 1; k < COLS && matchable(idx(r, k)) === col; k++) h++;
+  for (k = r - 1; k >= 0 && matchable(idx(k, c)) === col; k--) v++;
+  for (k = r + 1; k < ROWS && matchable(idx(k, c)) === col; k++) v++;
+  const sq = (fishEnabled() && hasSquareAt(r, c, col)) ? 4 : 0;
+  return Math.max(h, v, sq);
+}
+function isObjectiveHotCell(k, targetColors) {
+  const cand = cells[k];
+  if (jelly[k] > 0) return true;
+  if (cand && (cand.frozen > 0 || cand.locked || cand.bomb > 0)) return true;
+  if (cand && targetColors.has(cand.color)) return true;
+  const r = rowOf(k), c = colOf(k);
+  for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const rr = r + dr, cc = c + dc;
+    if (!inBounds(rr, cc)) continue;
+    const nb = cells[idx(rr, cc)];
+    if (nb && (nb.block === "stone" || nb.block === "choco")) return true;
+  }
+  return false;
+}
+function scoreValidSwap(i, j, targetColors) {
+  const A = cells[i], B = cells[j];
+  if (!A || !B || isFixed(A) || isFixed(B)) return -1;
+  if (isBomb(A.special) || isBomb(B.special) || isNova(A.special) || isNova(B.special)) return 120 + rowOf(i) * 2;
+  if (A.special !== SP.NONE && B.special !== SP.NONE) return 100 + rowOf(i) * 2;
+  cells[i] = B; cells[j] = A;
+  const rA = maxLineRunAt(i), rB = maxLineRunAt(j);
+  const maxRun = Math.max(rA, rB);
+  let score = -1;
+  if (maxRun >= 3) {
+    score = 10 + rowOf(j) * 2;
+    if (maxRun >= 4) score += 50 + (maxRun - 4) * 20;
+    if (isObjectiveHotCell(i, targetColors) || isObjectiveHotCell(j, targetColors)) score += 35;
+  }
+  cells[i] = A; cells[j] = B;
+  return score;
+}
 function firstValidMove() {
+  const targetColors = new Set(levelObjs.filter((o) => o.type === OBJ.COLLECT).map((o) => o.color));
+  let best = null, bestScore = -1;
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
     const i = idx(r, c);
-    if (c + 1 < COLS && swapMakesMove(i, idx(r, c + 1))) return [i, idx(r, c + 1)];
-    if (r + 1 < ROWS && swapMakesMove(i, idx(r + 1, c))) return [i, idx(r + 1, c)];
+    if (c + 1 < COLS) {
+      const s = scoreValidSwap(i, idx(r, c + 1), targetColors);
+      if (s > bestScore) { bestScore = s; best = [i, idx(r, c + 1)]; }
+    }
+    if (r + 1 < ROWS) {
+      const s = scoreValidSwap(i, idx(r + 1, c), targetColors);
+      if (s > bestScore) { bestScore = s; best = [i, idx(r + 1, c)]; }
+    }
   }
-  return null;
+  return best;
 }
 function reshuffle() {
   // 只重排「普通且未鎖定無炸彈糖果」的顏色，保留果凍/冰封/水果/特殊糖/牆壁的位置與狀態
@@ -1841,7 +2030,8 @@ function startRunRound(roundIndex) {
 async function startLevel() {
   bumpEpoch();                 // 中止任何仍懸在 await 的舊級聯
   const ep = epoch;
-  levelScore = 0; lastTickSec = -1; boosterMode = null; bossRewardText = ""; mechanicBanner = null;
+  levelScore = 0; lastTickSec = -1; boosterMode = null; bossRewardText = ""; mechanicBanner = null; levelIntroBanner = null;
+  popoCharge = 0; sugarCrushActive = false; flyers.length = 0; hudBarPulse = 0;
   comboStreak = 0; lastClearAt = -9999; vo.lastTier = 0; vo.lastPlayAt = -9999; vo.duckMs = 0;
   jelly = new Array(N).fill(0); ingredientsCollected = 0; iceBroken = 0; iceInitTotal = 0; ingredientGoal = 0;
   stoneBroken = 0; stoneInitTotal = 0; chocoBroken = 0; chocoTotal = 0; chocoClearedThisTurn = false;
@@ -1862,6 +2052,11 @@ async function startLevel() {
       const th = getStageTheme(level);
       mechanicBanner = { txt: th.icon + " 新糖果主題：" + th.name + "（第 " + th.range[0] + "–" + th.range[1] + " 關）", t: 0, dur: 3600 };
     }
+    const objSummary = levelObjs.slice(0, 2).map((o) => {
+      const ic = o.type === OBJ.COLLECT && CANDY[o.color] ? "●" : OBJ_ICON[o.type];
+      return ic + " " + OBJ_LABEL[o.type] + " " + o.goal;
+    }).join("  ＋  ");
+    levelIntroBanner = { txt: "第 " + level + " 關 · " + objSummary, t: 0, dur: 2000 };
   } else if (mode === "run") {
     const cfg = RUN_ROUNDS[run.roundIndex];
     levelColors = cfg.colors || 6; objType = OBJ.SCORE; objGoal = Infinity;
@@ -2047,6 +2242,67 @@ function fallToBounce(cand, r) {
   return tween(cand, { py: homeY(r) }, 420, Ease.outBounce);
 }
 function sumStars() { let s = 0; for (const v of save.starsPerLevel) s += v; return s; }
+// Candy Crush 經典結尾：Sugar Crush 糖果大狂歡煙火秀
+async function runSugarCrush(ep) {
+  const myEp = ep != null ? ep : epoch;
+  if (mode !== "campaign" || sugarCrushActive || timeLeft < 3) {
+    busy = false;
+    onLevelClear();
+    return;
+  }
+  busy = true;
+  sugarCrushActive = true;
+  banner = { word: "🎉 糖果大狂歡！", sub: "剩餘時間化為煙火加分", color: "#FFD23E", depth: 7, streak: 0, t: 0, dur: 1500 };
+  playVoiceCallout("sugar_crush");
+  sfxFirework();
+  const pool = [];
+  for (let i = 0; i < N; i++) {
+    const c = cells[i];
+    if (c && c.special === SP.NONE && !c.block && !c.ingredient && !c.locked && c.frozen <= 0) pool.push(i);
+  }
+  for (let k = pool.length - 1; k > 0; k--) {
+    const j = Math.floor(Math.random() * (k + 1));
+    const tmp = pool[k]; pool[k] = pool[j]; pool[j] = tmp;
+  }
+  const bonusCount = clamp(Math.floor(timeLeft / 10), 2, 6);
+  const picked = pool.slice(0, bonusCount);
+  const spOpts = [SP.STRIPED_H, SP.STRIPED_V, SP.WRAPPED];
+  if (fishEnabled()) spOpts.push(SP.FISH);
+  for (const idxCell of picked) {
+    if (myEp !== epoch) { sugarCrushActive = false; return; }
+    const cand = cells[idxCell];
+    if (!cand) continue;
+    cand.special = choice(spOpts);
+    cand.wrappedArmed = false; cand.wrappedSpent = false;
+    cand.scale = 0.25;
+    tween(cand, { scale: 1.08 }, 150, Ease.outBack2);
+    spawnBurst(homeX(colOf(idxCell)), homeY(rowOf(idxCell)), cand.color);
+    sfxSpecialCreate();
+    await wait(95);
+  }
+  if (myEp !== epoch) { sugarCrushActive = false; return; }
+  if (picked.length > 0) {
+    const res = resolveActivations(picked);
+    const removed = countRemovable(res.cleared);
+    const gained = Math.round(removed * BASE_CANDY * 2) + picked.length * 250;
+    let sx = 0, sy = 0;
+    for (const i of res.cleared) { sx += homeX(colOf(i)); sy += homeY(rowOf(i)); }
+    addScore(gained, sx / (res.cleared.size || 1), sy / (res.cleared.size || 1), 6);
+    playFX(res.fx);
+    sfxFirework();
+    sfxPop(5, Math.min(10, Math.max(4, removed)));
+    haptic([0, 35, 35, 55]);
+    addShake(11, 300);
+    await animatePops(res.cleared);
+    if (myEp !== epoch) { sugarCrushActive = false; return; }
+    applyCleared(res.cleared, res.power);
+    await collapseRefillCollect(myEp);
+    if (myEp !== epoch) { sugarCrushActive = false; return; }
+  }
+  sugarCrushActive = false;
+  busy = false;
+  onLevelClear();
+}
 function onLevelClear() {       // 僅闖關模式達標
   const tleft = clamp01(timeLeft / levelTimeTotal);
   let stars;
@@ -2130,6 +2386,53 @@ async function boosterHammer(i) {
   await runCascadeLoop(1, ep); if (ep !== epoch) return;
   finishTurn(ep);
 }
+function addPopoCharge(removed, activatedCount) {
+  if (mode === "run" || sugarCrushActive) return;
+  popoCharge = Math.min(100, popoCharge + (removed || 0) * 2.2 + (activatedCount || 0) * 6);
+}
+// 吉祥物充能技「波波糖果雨」：蓄滿 100% 點擊轉化 3 顆特殊糖並自動引爆
+async function usePopoSkill() {
+  if (scene !== "game" || paused || busy || mode === "run" || popoCharge < 100) return false;
+  popoCharge = 0; boosterMode = null; busy = true; chocoClearedThisTurn = false; vo.lastTier = 0;
+  const ep = epoch;
+  const targetColors = new Set(levelObjs.filter((o) => o.type === OBJ.COLLECT).map((o) => o.color));
+  const pool = [];
+  for (let i = 0; i < N; i++) {
+    const c = cells[i];
+    if (c && c.special === SP.NONE && !c.block && !c.ingredient && !c.locked && c.frozen <= 0) {
+      pool.push({ i, prio: (isObjectiveHotCell(i, targetColors) ? 20 : 0) + Math.random() * 10 });
+    }
+  }
+  pool.sort((a, b) => b.prio - a.prio);
+  const picked = pool.slice(0, 3).map((x) => x.i);
+  if (!picked.length) { busy = false; return false; }
+  const spCycle = [SP.WRAPPED, SP.STRIPED_H, SP.STRIPED_V];
+  banner = { word: "🛸 波波糖果雨！", sub: "吉祥物天降應援", color: "#8fe7ff", depth: 6, streak: 0, t: 0, dur: 1100 };
+  sfxSpecialCreate(); sfxFirework();
+  picked.forEach((cellIdx, k) => {
+    const c = cells[cellIdx];
+    c.special = spCycle[k % spCycle.length];
+    c.wrappedArmed = false; c.wrappedSpent = false;
+    c.scale = 0.2; tween(c, { scale: 1.15 }, 180, Ease.outBack2);
+    spawnBurst(homeX(colOf(cellIdx)), homeY(rowOf(cellIdx)), c.color);
+  });
+  await wait(220);
+  if (ep !== epoch) return false;
+  const res = resolveActivations(picked);
+  const removed = countRemovable(res.cleared);
+  let sx = 0, sy = 0; for (const k of res.cleared) { sx += homeX(colOf(k)); sy += homeY(rowOf(k)); }
+  addScore(Math.round(removed * BASE_CANDY * 1.5) + 450, sx / (res.cleared.size || 1), sy / (res.cleared.size || 1), 5);
+  playFX(res.fx); sfxBomb(); sfxPop(4, removed); addShake(10, 280); haptic([0, 35, 30, 50]);
+  await animatePops(res.cleared);
+  if (ep !== epoch) return false;
+  applyCleared(res.cleared, res.power);
+  await collapseRefillCollect(ep);
+  if (ep !== epoch) return false;
+  await runCascadeLoop(1, ep);
+  if (ep !== epoch) return false;
+  finishTurn(ep);
+  return true;
+}
 async function boosterColor(i) {
   const cand = cells[i];
   if (!plainColor(cand) || cand.special === SP.COLORBOMB) { sfxInvalid(); boosterMode = null; return; } // 方塊/水果/彩虹球不能當「消色」目標
@@ -2146,6 +2449,53 @@ async function boosterColor(i) {
   await runCascadeLoop(1, ep); if (ep !== epoch) return;
   finishTurn(ep);
 }
+function addPopoCharge(removed, activatedCount) {
+  if (mode === "run" || sugarCrushActive) return;
+  popoCharge = Math.min(100, popoCharge + (removed || 0) * 2.2 + (activatedCount || 0) * 6);
+}
+// 吉祥物充能技「波波糖果雨」：蓄滿 100% 點擊轉化 3 顆特殊糖並自動引爆
+async function usePopoSkill() {
+  if (scene !== "game" || paused || busy || mode === "run" || popoCharge < 100) return false;
+  popoCharge = 0; boosterMode = null; busy = true; chocoClearedThisTurn = false; vo.lastTier = 0;
+  const ep = epoch;
+  const targetColors = new Set(levelObjs.filter((o) => o.type === OBJ.COLLECT).map((o) => o.color));
+  const pool = [];
+  for (let i = 0; i < N; i++) {
+    const c = cells[i];
+    if (c && c.special === SP.NONE && !c.block && !c.ingredient && !c.locked && c.frozen <= 0) {
+      pool.push({ i, prio: (isObjectiveHotCell(i, targetColors) ? 20 : 0) + Math.random() * 10 });
+    }
+  }
+  pool.sort((a, b) => b.prio - a.prio);
+  const picked = pool.slice(0, 3).map((x) => x.i);
+  if (!picked.length) { busy = false; return false; }
+  const spCycle = [SP.WRAPPED, SP.STRIPED_H, SP.STRIPED_V];
+  banner = { word: "🛸 波波糖果雨！", sub: "吉祥物天降應援", color: "#8fe7ff", depth: 6, streak: 0, t: 0, dur: 1100 };
+  sfxSpecialCreate(); sfxFirework();
+  picked.forEach((cellIdx, k) => {
+    const c = cells[cellIdx];
+    c.special = spCycle[k % spCycle.length];
+    c.wrappedArmed = false; c.wrappedSpent = false;
+    c.scale = 0.2; tween(c, { scale: 1.15 }, 180, Ease.outBack2);
+    spawnBurst(homeX(colOf(cellIdx)), homeY(rowOf(cellIdx)), c.color);
+  });
+  await wait(220);
+  if (ep !== epoch) return false;
+  const res = resolveActivations(picked);
+  const removed = countRemovable(res.cleared);
+  let sx = 0, sy = 0; for (const k of res.cleared) { sx += homeX(colOf(k)); sy += homeY(rowOf(k)); }
+  addScore(Math.round(removed * BASE_CANDY * 1.5) + 450, sx / (res.cleared.size || 1), sy / (res.cleared.size || 1), 5);
+  playFX(res.fx); sfxBomb(); sfxPop(4, removed); addShake(10, 280); haptic([0, 35, 30, 50]);
+  await animatePops(res.cleared);
+  if (ep !== epoch) return false;
+  applyCleared(res.cleared, res.power);
+  await collapseRefillCollect(ep);
+  if (ep !== epoch) return false;
+  await runCascadeLoop(1, ep);
+  if (ep !== epoch) return false;
+  finishTurn(ep);
+  return true;
+}
 
 // ============================================================
 //  粒子 / 特效 / 浮動文字 / 橫幅 / 震動 / 彩帶
@@ -2153,6 +2503,7 @@ async function boosterColor(i) {
 const particles = [];
 const effects = [];
 const floaters = [];
+const flyers = [];
 let banner = null, toast = null;
 let shake = { amp: 0, dur: 0, t: 0 };
 let confetti = null;
@@ -2231,6 +2582,14 @@ function makeConfetti() {
     w: rand(6, 12), h: rand(10, 18), rot: Math.random() * TAU, vr: rand(-5, 5), color: CANDY[i % 6].base, sway: Math.random() * TAU });
   return arr;
 }
+function spawnObjFlyer(col, row, colorHex) {
+  if (mode !== "campaign" || flyers.length >= 24) return;
+  const sx = boardX + homeX(col), sy = boardY + homeY(row);
+  const ex = boardX + boardPx * 0.5, ey = SAFE.top + 46;
+  const cx = lerp(sx, ex, 0.5) + (sx < ex ? -28 : 28);
+  const cy = Math.min(sy, ey) - 36;
+  flyers.push({ sx, sy, ex, ey, cx, cy, t: 0, dur: 420, color: colorHex || "#ffd34d" });
+}
 function updateParticles(dt) {
   const s = dt / 1000;
   for (let i = particles.length - 1; i >= 0; i--) {
@@ -2240,9 +2599,15 @@ function updateParticles(dt) {
   }
   for (let i = effects.length - 1; i >= 0; i--) { effects[i].t += dt; if (effects[i].t >= effects[i].dur) effects.splice(i, 1); }
   for (let i = floaters.length - 1; i >= 0; i--) { const f = floaters[i]; f.t += dt; if (f.t >= f.dur) floaters.splice(i, 1); }
-  if (banner) { banner.t += dt; if (banner.t >= 950) banner = null; }
+  for (let i = flyers.length - 1; i >= 0; i--) {
+    flyers[i].t += dt;
+    if (flyers[i].t >= flyers[i].dur) { flyers.splice(i, 1); hudBarPulse = 1; }
+  }
+  if (hudBarPulse > 0) hudBarPulse = Math.max(0, hudBarPulse - dt / 260);
+  if (banner) { banner.t += dt; if (banner.t >= (banner.dur || 950)) banner = null; }
   if (toast) { toast.t += dt; if (toast.t >= 1200) toast = null; }
   if (mechanicBanner) { mechanicBanner.t += dt; if (mechanicBanner.t >= mechanicBanner.dur) mechanicBanner = null; }
+  if (levelIntroBanner) { levelIntroBanner.t += dt; if (levelIntroBanner.t >= levelIntroBanner.dur) levelIntroBanner = null; }
   if (mascotPoke.t >= 0) { mascotPoke.t += dt; if (mascotPoke.t >= mascotPoke.dur) mascotPoke.t = -1; }
   if (shake.amp > 0) { shake.t += dt; if (shake.t >= shake.dur) shake.amp = 0; }
   if (confetti) for (const c of confetti) { c.vy += 500 * s; c.sway += dt * 0.004; c.x += (c.vx + Math.sin(c.sway) * 30) * s; c.y += c.vy * s; c.rot += c.vr * s; }
@@ -2519,8 +2884,9 @@ function uiButtons() {
           ts.forEach((t, k) => list.push({ id: "tonic_" + k, x: bx0 + k * (bw + gap), y: by, w: bw, h: 54, booster: { icon: TONIC_ICON[t.id] || "🍬", name: TONICS[t.id].name }, count: 1 }));
         }
       } else {
-        const bw = (Math.min(W, 440) - 24) / 4, bx0 = (W - bw * 4) / 2, by = H - SAFE.bottom - 60;
-        BOOSTER_META.forEach((bm, k) => list.push({ id: "b_" + bm.id, x: bx0 + k * bw + 3, y: by, w: bw - 6, h: 54, booster: bm, count: boosters[bm.id] || 0, active: boosterMode === bm.id }));
+        const bw = (Math.min(W, 440) - 20) / 5, bx0 = (W - bw * 5) / 2, by = H - SAFE.bottom - 60;
+        list.push({ id: "b_popo", x: bx0 + 2, y: by, w: bw - 4, h: 54, popoSkill: true, charge: popoCharge, ready: popoCharge >= 100 });
+        BOOSTER_META.forEach((bm, k) => list.push({ id: "b_" + bm.id, x: bx0 + (k + 1) * bw + 2, y: by, w: bw - 4, h: 54, booster: bm, count: boosters[bm.id] || 0, active: boosterMode === bm.id }));
       }
     }
     if (paused) {
@@ -2554,6 +2920,11 @@ function hitButton(x, y) {
 }
 function handleButton(b) {
   audioInit(); audioResume(); bgmEnsure();
+  if (b.id === "b_popo") {
+    if (popoCharge < 100) { sfxInvalid(); toast = { txt: "消除糖果充能波波 (" + Math.floor(popoCharge) + "%)", t: 0 }; }
+    else usePopoSkill();
+    return;
+  }
   if (b.id.indexOf("b_") === 0) { useBooster(b.id.slice(2)); return; }
   if (b.id.indexOf("tonic_") === 0) { sfxTap(); useTonic(+b.id.slice(6)); return; }
   if (b.id.indexOf("buy_") === 0) { if (buyShopItem(+b.id.slice(4))) sfxStriped(); else sfxInvalid(); return; }
@@ -3041,7 +3412,7 @@ function drawBackground() {
 function roundRectPath(x, y, w, h, r) { ctx.beginPath(); roundRect(ctx, x, y, w, h, r); }
 
 function drawButton(b) {
-  if (b.booster) { drawBoosterButton(b); return; }
+  if (b.booster || b.popoSkill) { drawBoosterButton(b); return; }
   const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
   const r = b.icon ? b.h * 0.34 : Math.min(b.h / 2, 30);   // 一般鈕做成糖果膠囊（全圓角）
   let c0, c1, glow, txt;
@@ -3071,6 +3442,45 @@ function drawButton(b) {
   ctx.restore();
 }
 function drawBoosterButton(b) {
+  if (b.popoSkill) {
+    const cx = b.x + b.w / 2, r = b.h * 0.34, pct = clamp01((b.charge || 0) / 100);
+    ctx.save();
+    applyPress(b.id, cx, b.y + b.h / 2);
+    ctx.save();
+    if (b.ready) { ctx.shadowColor = "#74dcff"; ctx.shadowBlur = 16 + 4 * Math.sin(clock * 0.01); }
+    const g = ctx.createLinearGradient(0, b.y, 0, b.y + b.h);
+    if (b.ready) { g.addColorStop(0, "rgba(138,236,255,0.96)"); g.addColorStop(1, "rgba(63,169,245,0.94)"); }
+    else { g.addColorStop(0, "rgba(255,255,255,0.24)"); g.addColorStop(1, "rgba(255,255,255,0.10)"); }
+    ctx.fillStyle = g; roundRectPath(b.x, b.y, b.w, b.h, r); ctx.fill();
+    ctx.restore();
+    if (!b.ready && pct > 0) {
+      ctx.save(); roundRectPath(b.x, b.y, b.w, b.h, r); ctx.clip();
+      ctx.fillStyle = "rgba(116,220,255,0.34)";
+      ctx.fillRect(b.x, b.y + b.h * (1 - pct), b.w, b.h * pct);
+      ctx.restore();
+    }
+    jellyGloss(b.x, b.y, b.w, b.h, r);
+    ctx.lineWidth = 1.4; ctx.strokeStyle = b.ready ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.42)";
+    roundRectPath(b.x + 0.7, b.y + 0.7, b.w - 1.4, b.h - 1.4, r - 0.7); ctx.stroke();
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    if (ART.mascot && ART.mascot.width > 0) {
+      const sz = 24;
+      ctx.drawImage(ART.mascot, cx - sz / 2, b.y + b.h * 0.36 - sz / 2, sz, sz);
+    } else {
+      ctx.font = "20px -apple-system, system-ui, sans-serif";
+      ctx.fillText("🛸", cx, b.y + b.h * 0.36);
+    }
+    ctx.font = "bold 11px -apple-system, system-ui, 'PingFang TC', sans-serif";
+    ctx.fillStyle = b.ready ? "#0f3860" : "#efdcf8";
+    ctx.fillText("波波雨", cx, b.y + b.h * 0.74);
+    const bx = b.x + b.w - 11, by = b.y + 11;
+    ctx.save(); ctx.fillStyle = b.ready ? "#ff4d8d" : "rgba(50,25,75,0.85)";
+    ctx.beginPath(); ctx.arc(bx, by, 11, 0, TAU); ctx.fill(); ctx.restore();
+    ctx.fillStyle = "#fff"; ctx.font = "bold 9px -apple-system, system-ui, sans-serif";
+    ctx.fillText(b.ready ? "滿!" : Math.floor(b.charge || 0) + "%", bx, by + 0.5);
+    ctx.restore();
+    return;
+  }
   const out = (b.count <= 0);
   const cx = b.x + b.w / 2, r = b.h * 0.34;
   ctx.save();
@@ -3156,9 +3566,21 @@ function drawWallTile(g, cx, cy, r) {
   g.strokeStyle = "rgba(140, 90, 190, 0.28)"; g.lineWidth = r * 0.08; g.stroke();
 }
 function drawCandyAt(cand, ox, oy) {
-  const x = ox + cand.px, y = oy + cand.py;
-  const pulse = (cand.special !== SP.NONE && !cand.block) ? 1 + 0.03 * Math.sin(clock * 0.004 + cand.pulse) : 1;
+  const armed = !!cand.wrappedArmed;
+  const x = ox + cand.px + (armed ? Math.sin(clock * 0.08 + cand.pulse) * 1.4 : 0);
+  const y = oy + cand.py + (armed ? Math.cos(clock * 0.09 + cand.pulse) * 1.4 : 0);
+  const pulse = armed ? 1.08 + 0.08 * Math.sin(clock * 0.025) : ((cand.special !== SP.NONE && !cand.block) ? 1 + 0.03 * Math.sin(clock * 0.004 + cand.pulse) : 1);
   const sc = cand.scale * pulse;
+  if (armed) {
+    ctx.save();
+    ctx.globalAlpha = 0.65 + 0.35 * Math.sin(clock * 0.03);
+    ctx.strokeStyle = "#ffd34d";
+    ctx.lineWidth = 3;
+    ctx.shadowColor = "#ff9a2e";
+    ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.arc(x, y, tile * 0.48, 0, TAU); ctx.stroke();
+    ctx.restore();
+  }
   ctx.save();
   ctx.globalAlpha = cand.alpha;
   ctx.translate(x, y);
@@ -3274,6 +3696,19 @@ function drawBoard() {
   ctx.fillStyle = tg; ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 16; ctx.shadowOffsetY = 6; ctx.fill();
   ctx.restore();
   ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,0.13)"; roundRectPath(boardX - 7, boardY - 7, boardPx + 14, boardPx + 14, 19); ctx.stroke();
+  // 高連擊氛圍光環（comboStreak >= 3）
+  if (scene === "game" && comboStreak >= 3) {
+    const auraAlpha = clamp01(0.28 + Math.min(comboStreak, 12) * 0.04) * (0.75 + 0.25 * Math.sin(clock * 0.01));
+    ctx.save();
+    ctx.globalAlpha = auraAlpha;
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = comboStreak >= 7 ? "#ff7ad9" : "#ffd34d";
+    ctx.shadowColor = comboStreak >= 7 ? "#ff4d8d" : "#ffd34d";
+    ctx.shadowBlur = 18;
+    roundRectPath(boardX - 9, boardY - 9, boardPx + 18, boardPx + 18, 21);
+    ctx.stroke();
+    ctx.restore();
+  }
   // 格底 + 果凍凹槽
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
     const i = idx(r, c), x = boardX + c * tile, y = boardY + r * tile;
@@ -3349,6 +3784,25 @@ function drawBoard() {
   }
   // 糖果
   for (let i = 0; i < N; i++) { const cand = cells[i]; if (cand) drawCandyAt(cand, ox, oy); }
+  // 殘局／低時間目標高亮提示環
+  if (scene === "game" && mode === "campaign" && !paused) {
+    const targetCells = [];
+    for (let i = 0; i < N; i++) {
+      const c = cells[i];
+      if (jelly[i] > 0 || (c && (c.frozen > 0 || c.locked || c.bomb > 0 || c.block === "stone" || c.block === "choco"))) targetCells.push(i);
+    }
+    if (targetCells.length > 0 && (targetCells.length <= 4 || timeLeft <= 10)) {
+      const a = 0.35 + 0.4 * Math.abs(Math.sin(clock * 0.009));
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,222,89," + a.toFixed(2) + ")";
+      ctx.lineWidth = 2.4;
+      for (const ti of targetCells) {
+        const tx = boardX + colOf(ti) * tile, ty = boardY + rowOf(ti) * tile;
+        roundRectPath(tx + 3, ty + 3, tile - 6, tile - 6, 8); ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
   // 特效
   drawEffects(ox, oy);
   // 粒子
@@ -3502,26 +3956,48 @@ function drawFloaters(ox, oy) {
 }
 function drawBanner() {
   if (!banner) return;
-  const t = banner.t;
+  const t = banner.t, dur = banner.dur || 950;
+  const holdEnd = dur * 0.65;
   let sc, a;
   if (t < 260) { sc = Ease.outBack(t / 260, 2.6) * 1.25; a = t / 260; }
-  else if (t < 610) { sc = 1.25 - 0.25 * ((t - 260) / 350); a = 1; }
-  else { const k = (t - 610) / 300; sc = 1 + k * 0.3; a = 1 - k; }
-  const word = banner.word;
+  else if (t < holdEnd) { sc = 1.25 - 0.25 * ((t - 260) / Math.max(1, holdEnd - 260)); a = 1; }
+  else { const k = (t - holdEnd) / Math.max(1, dur - holdEnd); sc = 1 + k * 0.3; a = 1 - k; }
+  const word = banner.word || banner.txt || "";
   const boostSc = banner.depth >= 5 ? 1.12 : 1;
   ctx.save(); ctx.globalAlpha = clamp01(a);
   ctx.translate(W / 2, H * 0.32); ctx.scale(sc * boostSc, sc * boostSc);
-  ctx.font = "bold 46px -apple-system, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "bold " + (word.length >= 6 ? 34 : 46) + "px -apple-system, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
   ctx.shadowColor = "#fff"; ctx.shadowBlur = 16;
-  const col = banner.depth >= 7 ? "hsl(" + (clock * 0.2 % 360) + ",90%,65%)" : (BANNER_WORDS[banner.depth] ? ({ "甜!": "#FFD23E", "美味!": "#FF9A2E", "銷魂!": "#FF4D5E", "狂甜!": "#A95EE8", "爆擊!": "#3FA9F5" })[word] || "#FFD23E" : "#FFD23E");
+  const col = banner.color || (banner.depth >= 7 ? "hsl(" + (clock * 0.2 % 360) + ",90%,65%)" : (BANNER_WORDS[banner.depth] ? ({ "甜!": "#FFD23E", "美味!": "#FF9A2E", "銷魂!": "#FF4D5E", "狂甜!": "#A95EE8", "爆擊!": "#3FA9F5" })[word] || "#FFD23E" : "#FFD23E"));
   ctx.lineWidth = 4; ctx.strokeStyle = "rgba(90,20,80,0.8)"; ctx.strokeText(word, 0, 0);
   ctx.fillStyle = col; ctx.fillText(word, 0, 0);
-  if (banner.streak >= 3) {
+  if (banner.sub) {
+    ctx.font = "bold 15px -apple-system, system-ui, 'PingFang TC', sans-serif";
+    ctx.lineWidth = 3; ctx.strokeText(banner.sub, 0, 32);
+    ctx.fillStyle = "#fff5d6"; ctx.fillText(banner.sub, 0, 32);
+  } else if (banner.streak >= 3) {
     ctx.font = "bold 17px -apple-system, system-ui, 'PingFang TC', sans-serif";
     ctx.lineWidth = 3; ctx.strokeText("🔥 " + banner.streak + " 連擊", 0, 34);
     ctx.fillStyle = "#ffe98a"; ctx.fillText("🔥 " + banner.streak + " 連擊", 0, 34);
   }
   ctx.restore();
+}
+function drawFlyers() {
+  if (!flyers.length) return;
+  for (const f of flyers) {
+    const p = clamp01(f.t / f.dur), e = Ease.inOutCubic(p), u = 1 - e;
+    const x = u * u * f.sx + 2 * u * e * f.cx + e * e * f.ex;
+    const y = u * u * f.sy + 2 * u * e * f.cy + e * e * f.ey;
+    const rad = 5 + 3 * Math.sin(p * Math.PI);
+    ctx.save();
+    ctx.globalAlpha = 1 - p * 0.2;
+    ctx.fillStyle = f.color;
+    ctx.shadowColor = f.color; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath(); ctx.arc(x - 1.5, y - 1.5, rad * 0.35, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
 }
 function drawToast() {
   if (!toast) return;
@@ -3558,6 +4034,14 @@ function drawHUD() {
   // 第二行：單／雙目標進度條（無盡模式不畫）
   const barY = top + 34;
   if (mode !== "endless") {
+    if (hudBarPulse > 0) {
+      ctx.save();
+      ctx.globalAlpha = hudBarPulse * 0.65;
+      ctx.shadowColor = "#ffd34d"; ctx.shadowBlur = 14;
+      ctx.strokeStyle = "#ffe98a"; ctx.lineWidth = 2;
+      roundRectPath(boardX - 2, barY - 2, barW + 4, barH + 4, barH / 2 + 2); ctx.stroke();
+      ctx.restore();
+    }
     if (levelObjs.length > 1) {
       const halfW = (barW - 8) / 2;
       levelObjs.slice(0, 2).forEach((o, k) => {
@@ -3614,6 +4098,18 @@ function drawHUD() {
     ctx.fillStyle = "#ffe98a"; ctx.font = "bold 12px -apple-system, system-ui, 'PingFang TC', sans-serif";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(mechanicBanner.txt, W / 2, by + 14);
+    ctx.restore();
+  } else if (levelIntroBanner) {
+    const p = levelIntroBanner.t / levelIntroBanner.dur;
+    const a = p < 0.15 ? p / 0.15 : p > 0.8 ? (1 - p) / 0.2 : 1;
+    ctx.save(); ctx.globalAlpha = clamp01(a);
+    const bw = Math.min(W - 28, 340), bx = (W - bw) / 2, by = Math.max(top + 72, boardY - 34);
+    roundRectPath(bx, by, bw, 28, 14);
+    ctx.fillStyle = "rgba(44, 18, 74, 0.88)"; ctx.fill();
+    ctx.strokeStyle = "rgba(143, 231, 255, 0.75)"; ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.fillStyle = "#e8f8ff"; ctx.font = "bold 12px -apple-system, system-ui, 'PingFang TC', sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(levelIntroBanner.txt, W / 2, by + 14);
     ctx.restore();
   }
 }
@@ -4199,6 +4695,7 @@ function render() {
   drawToast();
   drawBanner();
   drawHUD();
+  drawFlyers();
   if (scene === "game") {
     if (paused) { drawPauseOverlay(); drawButtons(); }
     else { drawButtons(); if (boosterMode) drawBoosterHint(); }
@@ -4318,6 +4815,12 @@ if (typeof window !== "undefined") {
     get conveyors() { return conveyors; },
     get portals() { return portals; },
     stepConveyors, tickBombs, stepChameleons, pickFishTargets,
+    get popoCharge() { return popoCharge; },
+    setPopoCharge: (v) => { popoCharge = clamp(v, 0, 100); },
+    usePopoSkill, runSugarCrush,
+    get sugarCrushActive() { return sugarCrushActive; },
+    get flyersCount() { return flyers.length; },
+    sfxJelly, sfxIceCrack, sfxBlockerHit, sfxSpecialCreate, sfxFirework, sfxCandyLand,
     visibleMapRange, mapNodes, jumpMapToLevel, currentMapChapter,
     get mapScroll() { return mapScroll; },
     get mapVel() { return mapVel; }, set mapVel(v) { mapVel = v; },
