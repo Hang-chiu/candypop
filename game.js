@@ -264,7 +264,7 @@ function noiseBurst(o) {
 }
 function chord(freqs, o) { freqs.forEach((f) => tone(Object.assign({}, o, { freq: f, glideTo: o.glideRatio ? f * o.glideRatio : o.glideTo }))); }
 
-const POP_SCALE = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98];
+const POP_SCALE = [523.25, 587.33, 659.25, 783.99, 880, 987.77, 1046.5, 1174.66, 1318.51, 1479.98, 1567.98, 1760];
 const GRAIN_RATIOS = [1, 1.122, 1.26, 1.335, 1.498, 1.682, 1.888, 2.0];
 function sfxPop(depth, count) {
   const f = POP_SCALE[clamp((depth || 1) - 1, 0, POP_SCALE.length - 1)];
@@ -358,6 +358,17 @@ function sfxCandyLand() {
   if (clock - lastLandSfxAt < 55) return;
   lastLandSfxAt = clock;
   tone({ type: "sine", freq: 190, glideTo: 135, attack: 1, decay: 24, dur: 32, gain: 0.045, filter: { type: "lowpass", freq: 600 } });
+}
+function sfxStarEarn(starIdx) {
+  if (!AC || !soundOn) return;
+  const f = [783.99, 987.77, 1174.66][clamp((starIdx || 1) - 1, 0, 2)];
+  tone({ type: "triangle", freq: f, attack: 3, decay: 130, sustain: 0.18, release: 140, gain: 0.22, dur: 220 });
+  tone({ type: "sine", freq: f * 2, attack: 2, decay: 90, dur: 120, gain: 0.10, delay: 28 });
+}
+function sfxFishSwim() {
+  if (!AC || !soundOn) return;
+  tone({ type: "sine", freq: 340, glideTo: 840, attack: 4, decay: 95, dur: 120, gain: 0.16 });
+  tone({ type: "triangle", freq: 680, glideTo: 520, attack: 2, decay: 65, dur: 85, gain: 0.09, delay: 65 });
 }
 function haptic(p) { if (navigator.vibrate) { try { navigator.vibrate(p); } catch (e) {} } }
 
@@ -539,6 +550,9 @@ let levelIntroBanner = null;
 let popoCharge = 0;         // 吉祥物「波波糖果雨」充能（0..100）
 let sugarCrushActive = false;
 let hudBarPulse = 0;
+let liveStarsEarned = 0;
+let starAnimTimers = [0, 0, 0];
+let clearStarsSfxCount = 0;
 let mapScroll = 0;          // 世界地圖捲動位移
 let boosters = {};          // 本局道具庫存（從 save 複製）
 let boosterMode = null;     // 進行中的瞄準型道具：'hammer' | 'color'
@@ -1038,6 +1052,7 @@ function applyCleared(set, power, protectSpawns) {
   if (hitJelly) sfxJelly();
   if (hitIce) sfxIceCrack();
   if (hitBlocker) sfxBlockerHit();
+  updateLiveStars();
   // 驚喜禮盒：65% 開出隨機特殊糖、35% 變成小障礙（或加時/普通糖）
   for (const mr of mysteryReveals) {
     const roll = Math.random();
@@ -1106,9 +1121,35 @@ async function collapseRefillCollect(ep) {
 // ============================================================
 //  計分 / 浮動文字 / 橫幅
 // ============================================================
+function updateLiveStars() {
+  if (mode !== "campaign") return;
+  let prog = 0;
+  if (levelObjs && levelObjs.length > 1) {
+    let sum = 0;
+    for (const o of levelObjs) { const [c, g] = singleObjProgress(o); sum += clamp01(c / (g || 1)); }
+    prog = sum / levelObjs.length;
+  } else {
+    const [c, g] = objProgress();
+    prog = clamp01(c / (g || 1));
+  }
+  const next = prog >= 1.0 ? 3 : prog >= 0.78 ? 2 : prog >= 0.45 ? 1 : 0;
+  if (next > liveStarsEarned) {
+    for (let s = liveStarsEarned; s < next; s++) {
+      starAnimTimers[s] = 520;
+      sfxStarEarn(s + 1);
+      if (boardPx > 0) {
+        const th = [0.45, 0.78, 1.0][s];
+        const sx = boardX + boardPx * th - boardX, sy = SAFE.top + 40 - boardY;
+        spawnBurst(sx, sy, 2);
+      }
+    }
+    liveStarsEarned = next;
+  }
+}
 function addScore(amount, cx, cy, depth) {
   if (mode === "run") return;   // 肉鴿走甜度×倍率，不用 levelScore/舊式飛分
   levelScore += amount;
+  updateLiveStars();
   floaters.push({ x: cx, y: cy, vy: -0.9 * tile, txt: "+" + amount, t: 0, dur: 700,
     color: depth >= 5 ? "#FF6A3D" : depth >= 3 ? "#FFD23E" : "#ffffff",
     size: 18 + Math.min(depth, 6) * 3 });
@@ -1393,14 +1434,28 @@ async function attemptSwap(ia, ib) {
 }
 
 async function detonateArmedWrapped(armedIdxs, c, ep) {
+  const bigCenters = [];
   for (const k of armedIdxs) {
-    if (cells[k]) { cells[k].wrappedArmed = false; cells[k].wrappedSpent = true; }
+    if (cells[k]) {
+      cells[k].wrappedArmed = false; cells[k].wrappedSpent = true;
+      if (cells[k].wrappedBig) { cells[k].wrappedBig = false; bigCenters.push(k); }
+    }
   }
   await wait(90);
   if (ep != null && ep !== epoch) return;
-  const res = resolveActivations(armedIdxs);
+  const seed = [...armedIdxs];
+  const extraRingFx = [];
+  for (const k of bigCenters) {
+    const r = rowOf(k), col = colOf(k), colIdx = cells[k] ? cells[k].color : 0;
+    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+      if (inBounds(r + dr, col + dc)) seed.push(idx(r + dr, col + dc));
+    }
+    extraRingFx.push({ kind: "ring", r, c: col, color: colIdx, big: true });
+  }
+  const res = resolveActivations(seed, bigCenters.length ? new Set(bigCenters) : undefined);
+  if (extraRingFx.length) res.fx.push(...extraRingFx);
   const removed = countRemovable(res.cleared);
-  let gained = Math.round(removed * BASE_CANDY * cascadeMult(c));
+  let gained = Math.round(removed * BASE_CANDY * cascadeMult(c)) + bigCenters.length * 900;
   for (const i of res.activated) { const sp = cells[i] ? cells[i].special : SP.NONE; gained += ACTIVATE_BONUS[sp] || 0; }
   let sx = 0, sy = 0; for (const i of res.cleared) { sx += homeX(colOf(i)); sy += homeY(rowOf(i)); }
   addScore(gained, sx / (res.cleared.size || 1), sy / (res.cleared.size || 1), c);
@@ -1412,7 +1467,7 @@ async function detonateArmedWrapped(armedIdxs, c, ep) {
   sfxPop(c, removed);
   haptic([0, 35, 30, 35]);
   triggerHypeCallout(c, removed);
-  addShake(8, 240);
+  addShake(bigCenters.length ? 12 : 8, 260);
   await animatePops(res.cleared);
   if (ep != null && ep !== epoch) return;
   applyCleared(res.cleared, res.power);
@@ -1477,7 +1532,7 @@ async function processMatchGroups(groups, c, ep) {
   if (spawns.length > 0) sfxSpecialCreate();
   if (res.fx.some((f) => f.kind === "beam")) sfxStriped();
   if (res.fx.some((f) => f.kind === "ring")) sfxWrapped();
-  if (res.fx.some((f) => f.kind === "fish")) sfxTap();
+  if (res.fx.some((f) => f.kind === "fish")) sfxFishSwim();
   if (res.fx.some((f) => f.kind === "bolts" || f.kind === "nova")) { sfxBomb(); sfxZap(); }
   const big = cleared.size;
   if (res.fx.length) haptic(res.fx.some((f) => f.kind === "bolts" || f.kind === "nova") ? [0, 40, 30, 60] : res.fx.some((f) => f.kind === "ring") ? [0, 30, 40, 30] : 25);
@@ -1660,11 +1715,31 @@ async function resolveCombo(ia, ib, ep) {
     addRow(pr); addCol(pc); comboBonus = 600;
   } else if (isWrapped(sa) && isWrapped(sb)) {
     for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) if (inBounds(pr + dr, pc + dc)) cleared.add(idx(pr + dr, pc + dc));
+    // 雙包裝 5×5 二段巨爆：第一波爆破後原地保留中心糖果（wrappedBig）準備第 2 次 5×5 連爆
+    if (cells[ib]) { cells[ib].wrappedSpent = false; cells[ib].wrappedBig = true; }
+    extraFx.push({ kind: "ring", r: pr, c: pc, color: A.color >= 0 ? A.color : 0, big: true });
     comboBonus = 1500;
   } else { // 條紋 + 包裝 → 巨型十字
     for (const r of [pr - 1, pr, pr + 1]) if (r >= 0 && r < ROWS) addRow(r);
     for (const c of [pc - 1, pc, pc + 1]) if (c >= 0 && c < COLS) addCol(c);
     comboBonus = 1200;
+  }
+
+  // 彩球＋特殊糖轉化階段：先射出彩虹/電光束至每顆目標糖果並閃現電環（180ms），再齊射引爆
+  if (transform.length) {
+    const partner = isBomb(sa) ? B : A;
+    const tc = partner.color >= 0 ? partner.color : 0;
+    playFX([{ kind: "bolts", r: pr, c: pc, targets: transform.slice(), color: tc }]);
+    sfxZap();
+    for (const ti of transform) {
+      if (cells[ti]) {
+        cells[ti].scale = 1.28;
+        tween(cells[ti], { scale: 1 }, 160, Ease.outBack2);
+        spawnBurst(homeX(colOf(ti)), homeY(rowOf(ti)), tc);
+      }
+    }
+    await wait(180);
+    if (ep != null && ep !== epoch) return;
   }
 
   // 連鎖：把 transform / cleared 內的特殊糖一併引爆
@@ -1695,6 +1770,7 @@ async function resolveCombo(ia, ib, ep) {
   effects.push({ kind: "flash", t: 0, dur: 360 });
   sfxPop(Math.min(7, 2 + Math.floor(comboRemoved / 6)), comboRemoved);
   sfxBomb();
+  if (res.fx.some((f) => f.kind === "fish")) sfxFishSwim();
   if (res.fx.some((f) => f.kind === "bolts" || f.kind === "nova")) sfxZap();
   triggerHypeCallout(1, comboRemoved);
   haptic([0, 40, 30, 60]);
@@ -2032,6 +2108,7 @@ async function startLevel() {
   const ep = epoch;
   levelScore = 0; lastTickSec = -1; boosterMode = null; bossRewardText = ""; mechanicBanner = null; levelIntroBanner = null;
   popoCharge = 0; sugarCrushActive = false; flyers.length = 0; hudBarPulse = 0;
+  liveStarsEarned = 0; starAnimTimers = [0, 0, 0]; clearStarsSfxCount = 0;
   comboStreak = 0; lastClearAt = -9999; vo.lastTier = 0; vo.lastPlayAt = -9999; vo.duckMs = 0;
   jelly = new Array(N).fill(0); ingredientsCollected = 0; iceBroken = 0; iceInitTotal = 0; ingredientGoal = 0;
   stoneBroken = 0; stoneInitTotal = 0; chocoBroken = 0; chocoTotal = 0; chocoClearedThisTurn = false;
@@ -2332,7 +2409,7 @@ function onLevelClear() {       // 僅闖關模式達標
   persist();
   sfxJingle(); haptic([0, 60, 80, 60, 80, 120]);
   if (level >= CAMPAIGN_LEVELS) { lastWin = true; newBest = levelScore > prevBest; scene = "gameover"; confetti = makeConfetti(); }
-  else { scene = "levelclear"; clearStarAnim = 0; confetti = makeConfetti(); }
+  else { scene = "levelclear"; clearStarAnim = 0; clearStarsSfxCount = 0; confetti = makeConfetti(); }
 }
 function nextLevel() { startCampaignLevel(level + 1); }
 function retryLevel() { if (mode === "run") startNewRun(); else if (mode === "endless") startEndless(); else startCampaignLevel(level); }
@@ -2409,6 +2486,7 @@ async function usePopoSkill() {
   const spCycle = [SP.WRAPPED, SP.STRIPED_H, SP.STRIPED_V];
   banner = { word: "🛸 波波糖果雨！", sub: "吉祥物天降應援", color: "#8fe7ff", depth: 6, streak: 0, t: 0, dur: 1100 };
   sfxSpecialCreate(); sfxFirework();
+  playFX([{ kind: "bolts", r: ROWS - 1, c: 0, targets: picked.slice(), color: 4 }]);
   picked.forEach((cellIdx, k) => {
     const c = cells[cellIdx];
     c.special = spCycle[k % spCycle.length];
@@ -2472,6 +2550,7 @@ async function usePopoSkill() {
   const spCycle = [SP.WRAPPED, SP.STRIPED_H, SP.STRIPED_V];
   banner = { word: "🛸 波波糖果雨！", sub: "吉祥物天降應援", color: "#8fe7ff", depth: 6, streak: 0, t: 0, dur: 1100 };
   sfxSpecialCreate(); sfxFirework();
+  playFX([{ kind: "bolts", r: ROWS - 1, c: 0, targets: picked.slice(), color: 4 }]);
   picked.forEach((cellIdx, k) => {
     const c = cells[cellIdx];
     c.special = spCycle[k % spCycle.length];
@@ -2570,7 +2649,7 @@ function blockerSpark(x, y, kind) {
 function playFX(fxList) {
   for (const f of fxList) {
     if (f.kind === "beam") effects.push({ kind: "beam", orient: f.orient, r: f.r, c: f.c, color: f.color, t: 0, dur: 280 });
-    else if (f.kind === "ring") { effects.push({ kind: "ring", r: f.r, c: f.c, color: f.color, t: 0, dur: 340 }); addShake(20, 440); }   // 包裝糖爆炸：全屏劇烈晃動
+    else if (f.kind === "ring") { effects.push({ kind: "ring", r: f.r, c: f.c, color: f.color, big: !!f.big, t: 0, dur: f.big ? 420 : 340 }); addShake(f.big ? 22 : 20, 440); }   // 包裝糖爆炸：全屏劇烈晃動
     else if (f.kind === "bolts") effects.push({ kind: "bolts", r: f.r, c: f.c, targets: f.targets, color: f.color, t: 0, dur: 300, jag: f.targets.map(() => [[rand(-0.18, 0.18), rand(-0.18, 0.18)], [rand(-0.18, 0.18), rand(-0.18, 0.18)], [rand(-0.18, 0.18), rand(-0.18, 0.18)]]) });   // 閃電抖點建立時固定一次(不每幀亂跳)
     else if (f.kind === "fish") effects.push({ kind: "fish", r: f.r, c: f.c, tr: f.tr, tc: f.tc, color: f.color, t: 0, dur: 360 });
     else if (f.kind === "nova") { effects.push({ kind: "nova", r: f.r, c: f.c, color: f.color, t: 0, dur: 460 }); addShake(22, 460); }
@@ -2604,6 +2683,15 @@ function updateParticles(dt) {
     if (flyers[i].t >= flyers[i].dur) { flyers.splice(i, 1); hudBarPulse = 1; }
   }
   if (hudBarPulse > 0) hudBarPulse = Math.max(0, hudBarPulse - dt / 260);
+  for (let i = 0; i < 3; i++) if (starAnimTimers[i] > 0) starAnimTimers[i] = Math.max(0, starAnimTimers[i] - dt);
+  if (scene === "levelclear") {
+    clearStarAnim += dt;
+    const hitCount = Math.min(lastStars, Math.floor(clearStarAnim / 280) + 1);
+    while (clearStarsSfxCount < hitCount) {
+      clearStarsSfxCount++;
+      sfxStarEarn(clearStarsSfxCount);
+    }
+  }
   if (banner) { banner.t += dt; if (banner.t >= (banner.dur || 950)) banner = null; }
   if (toast) { toast.t += dt; if (toast.t >= 1200) toast = null; }
   if (mechanicBanner) { mechanicBanner.t += dt; if (mechanicBanner.t >= mechanicBanner.dur) mechanicBanner = null; }
@@ -3603,7 +3691,28 @@ function drawCandyAt(cand, ox, oy) {
     }
   }
   else if (cand.ingredient) { drawCherry(ctx, 0, 0, tile * 0.41); }
-  else { const sp = sprites[spriteKey(cand.color, cand.special)]; if (sp) ctx.drawImage(sp, -sp.width / 2, -sp.height / 2); }
+  else {
+    const sp = sprites[spriteKey(cand.color, cand.special)];
+    if (sp) ctx.drawImage(sp, -sp.width / 2, -sp.height / 2);
+    // 特殊糖常駐週期性斜向掃光（對標 Candy Crush 特殊糖高光動態）
+    if (cand.special !== SP.NONE) {
+      const cyc = ((clock * 0.001 + cand.pulse) % 2.4) / 0.55;
+      if (cyc < 1) {
+        const sr = tile * 0.41;
+        const pos = lerp(-sr * 1.4, sr * 1.4, cyc);
+        ctx.save();
+        ctx.beginPath(); ctx.arc(0, 0, sr, 0, TAU); ctx.clip();
+        ctx.rotate(-0.65);
+        const sg = ctx.createLinearGradient(pos - sr * 0.35, 0, pos + sr * 0.35, 0);
+        sg.addColorStop(0, "rgba(255,255,255,0)");
+        sg.addColorStop(0.5, "rgba(255,255,255,0.62)");
+        sg.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = sg;
+        ctx.fillRect(pos - sr * 0.35, -sr * 1.5, sr * 0.7, sr * 3);
+        ctx.restore();
+      }
+    }
+  }
   ctx.restore();
 
   // 雙層方塊徽章
@@ -3784,6 +3893,25 @@ function drawBoard() {
   }
   // 糖果
   for (let i = 0; i < N; i++) { const cand = cells[i]; if (cand) drawCandyAt(cand, ox, oy); }
+  // 水果掉落關卡：底部有效出口欄顯示動態發光向下箭頭（對標 Candy Crush 出口引導）
+  if (scene === "game" && mode === "campaign" && hasObjType(OBJ.INGREDIENT)) {
+    const bounceY = Math.sin(clock * 0.007) * 3;
+    ctx.save();
+    ctx.strokeStyle = "rgba(130, 255, 165, 0.85)";
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (let c = 0; c < COLS; c++) {
+      const bot = cells[idx(ROWS - 1, c)];
+      if (bot && bot.block === "wall") continue;
+      const ax = boardX + homeX(c), ay = boardY + boardPx + 4 + bounceY;
+      ctx.beginPath();
+      ctx.moveTo(ax - tile * 0.16, ay - 3);
+      ctx.lineTo(ax, ay + 4);
+      ctx.lineTo(ax + tile * 0.16, ay - 3);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   // 殘局／低時間目標高亮提示環
   if (scene === "game" && mode === "campaign" && !paused) {
     const targetCells = [];
@@ -3813,53 +3941,70 @@ function drawBoard() {
 function drawEffects(ox, oy) {
   for (const e of effects) {
     const p = e.t / e.dur, alpha = 1 - p;
-    if (e.kind === "beam") {                                   // 條紋糖：發光糖果光束(玻璃管 + 行進亮掃 + 糖星)
+    if (e.kind === "beam") {                                   // 條紋糖：多層糖果雷射光束(外暈 + 白熾核心 + 行進亮掃 + 端點星芒)
       const col = CANDY[clamp(e.color, 0, 5)] || CANDY[0];
-      const th = tile * (0.52 - p * 0.14);                     // 厚度隨時間略收
+      const th = tile * (0.56 - p * 0.14);
       ctx.save(); ctx.globalAlpha = alpha;
-      ctx.shadowColor = col.base; ctx.shadowBlur = tile * 0.5;
+      ctx.shadowColor = col.base; ctx.shadowBlur = tile * 0.6;
       if (e.orient === "h") {
         const y = oy + homeY(e.r);
-        const lg = ctx.createLinearGradient(0, y - th, 0, y + th);  // 跨厚度漸層→玻璃管
-        lg.addColorStop(0, "rgba(255,255,255,0)"); lg.addColorStop(0.28, col.light); lg.addColorStop(0.5, "#ffffff"); lg.addColorStop(0.72, col.light); lg.addColorStop(1, "rgba(255,255,255,0)");
+        const lg = ctx.createLinearGradient(0, y - th, 0, y + th);
+        lg.addColorStop(0, "rgba(255,255,255,0)"); lg.addColorStop(0.24, col.light); lg.addColorStop(0.5, "#ffffff"); lg.addColorStop(0.76, col.light); lg.addColorStop(1, "rgba(255,255,255,0)");
         ctx.fillStyle = lg; ctx.fillRect(ox, y - th, boardPx, th * 2);
+        // 中心高熱白芯線
+        ctx.fillStyle = "rgba(255,255,255,0.92)";
+        ctx.fillRect(ox, y - th * 0.18, boardPx, th * 0.36);
         ctx.shadowBlur = 0;
-        const sx = ox + (p * 1.3) * boardPx;                  // 行進亮掃
+        const sx = ox + (p * 1.3) * boardPx;
         const sg = ctx.createLinearGradient(sx - tile, 0, sx + tile, 0);
-        sg.addColorStop(0, "rgba(255,255,255,0)"); sg.addColorStop(0.5, "rgba(255,255,255,0.95)"); sg.addColorStop(1, "rgba(255,255,255,0)");
-        ctx.globalAlpha = alpha * 0.85; ctx.fillStyle = sg; ctx.fillRect(ox, y - th, boardPx, th * 2);
-        for (let k = 0; k < 4; k++) drawSparkle(ox + ((p * 1.4 + k * 0.27) % 1) * boardPx, y + Math.sin(k * 2 + p * 6) * th * 0.5, tile * 0.15 * (0.6 + 0.4 * Math.sin(p * 8 + k)), alpha * 0.9, "#ffffff");
+        sg.addColorStop(0, "rgba(255,255,255,0)"); sg.addColorStop(0.5, "rgba(255,255,255,0.98)"); sg.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.globalAlpha = alpha * 0.9; ctx.fillStyle = sg; ctx.fillRect(ox, y - th, boardPx, th * 2);
+        for (let k = 0; k < 5; k++) drawSparkle(ox + ((p * 1.4 + k * 0.22) % 1) * boardPx, y + Math.sin(k * 2 + p * 6) * th * 0.45, tile * 0.16 * (0.6 + 0.4 * Math.sin(p * 8 + k)), alpha * 0.95, "#ffffff");
+        drawSparkle(ox + 4, y, tile * 0.26, alpha * 0.85, col.light);
+        drawSparkle(ox + boardPx - 4, y, tile * 0.26, alpha * 0.85, col.light);
       } else {
         const x = ox + homeX(e.c);
         const lg = ctx.createLinearGradient(x - th, 0, x + th, 0);
-        lg.addColorStop(0, "rgba(255,255,255,0)"); lg.addColorStop(0.28, col.light); lg.addColorStop(0.5, "#ffffff"); lg.addColorStop(0.72, col.light); lg.addColorStop(1, "rgba(255,255,255,0)");
+        lg.addColorStop(0, "rgba(255,255,255,0)"); lg.addColorStop(0.24, col.light); lg.addColorStop(0.5, "#ffffff"); lg.addColorStop(0.76, col.light); lg.addColorStop(1, "rgba(255,255,255,0)");
         ctx.fillStyle = lg; ctx.fillRect(x - th, oy, th * 2, boardPx);
+        ctx.fillStyle = "rgba(255,255,255,0.92)";
+        ctx.fillRect(x - th * 0.18, oy, th * 0.36, boardPx);
         ctx.shadowBlur = 0;
         const sy = oy + (p * 1.3) * boardPx;
         const sg = ctx.createLinearGradient(0, sy - tile, 0, sy + tile);
-        sg.addColorStop(0, "rgba(255,255,255,0)"); sg.addColorStop(0.5, "rgba(255,255,255,0.95)"); sg.addColorStop(1, "rgba(255,255,255,0)");
-        ctx.globalAlpha = alpha * 0.85; ctx.fillStyle = sg; ctx.fillRect(x - th, oy, th * 2, boardPx);
-        for (let k = 0; k < 4; k++) drawSparkle(x + Math.sin(k * 2 + p * 6) * th * 0.5, oy + ((p * 1.4 + k * 0.27) % 1) * boardPx, tile * 0.15 * (0.6 + 0.4 * Math.sin(p * 8 + k)), alpha * 0.9, "#ffffff");
+        sg.addColorStop(0, "rgba(255,255,255,0)"); sg.addColorStop(0.5, "rgba(255,255,255,0.98)"); sg.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.globalAlpha = alpha * 0.9; ctx.fillStyle = sg; ctx.fillRect(x - th, oy, th * 2, boardPx);
+        for (let k = 0; k < 5; k++) drawSparkle(x + Math.sin(k * 2 + p * 6) * th * 0.45, oy + ((p * 1.4 + k * 0.22) % 1) * boardPx, tile * 0.16 * (0.6 + 0.4 * Math.sin(p * 8 + k)), alpha * 0.95, "#ffffff");
+        drawSparkle(x, oy + 4, tile * 0.26, alpha * 0.85, col.light);
+        drawSparkle(x, oy + boardPx - 4, tile * 0.26, alpha * 0.85, col.light);
       }
       ctx.restore();
-    } else if (e.kind === "ring") {                            // 包裝糖：果凍衝擊波(中心爆閃 + 軟糖外環 + 白核)
+    } else if (e.kind === "ring") {                            // 包裝糖：雙層果凍衝擊波(支援 5×5 big + 雙同心環 + 星芒)
       const x = ox + homeX(e.c), y = oy + homeY(e.r), col = CANDY[clamp(e.color, 0, 5)] || CANDY[0];
-      const ep = Ease.outCubic(p), rad = ep * tile * 2.5;
+      const ep = Ease.outCubic(p), maxR = e.big ? tile * 3.5 : tile * 2.5, rad = ep * maxR;
       ctx.save(); ctx.globalAlpha = alpha;
-      if (p < 0.5) {                                           // 早期中心爆閃
+      if (p < 0.5) {
         const ba = 1 - p / 0.5;
-        const bg = ctx.createRadialGradient(x, y, 0, x, y, tile * 1.3);
-        bg.addColorStop(0, "rgba(255,255,255," + (0.9 * ba).toFixed(2) + ")"); bg.addColorStop(0.5, col.light); bg.addColorStop(1, "rgba(255,255,255,0)");
-        ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x, y, tile * 1.3, 0, TAU); ctx.fill();
+        const flashR = e.big ? tile * 1.9 : tile * 1.35;
+        const bg = ctx.createRadialGradient(x, y, 0, x, y, flashR);
+        bg.addColorStop(0, "rgba(255,255,255," + (0.94 * ba).toFixed(2) + ")"); bg.addColorStop(0.5, col.light); bg.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x, y, flashR, 0, TAU); ctx.fill();
       }
-      ctx.shadowColor = col.base; ctx.shadowBlur = tile * 0.4;
+      ctx.shadowColor = col.base; ctx.shadowBlur = tile * 0.45;
       ctx.lineWidth = tile * 0.44 * (1 - p * 0.55); ctx.strokeStyle = col.light;
       ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.stroke();
       ctx.shadowBlur = 0;
-      ctx.lineWidth = tile * 0.14 * (1 - p * 0.5); ctx.strokeStyle = "rgba(255,255,255,0.95)";
+      ctx.lineWidth = tile * 0.14 * (1 - p * 0.5); ctx.strokeStyle = "rgba(255,255,255,0.96)";
       ctx.beginPath(); ctx.arc(x, y, rad, 0, TAU); ctx.stroke();
+      // 內層延遲白金衝擊波
+      if (p > 0.15) {
+        const rad2 = Ease.outCubic((p - 0.15) / 0.85) * maxR * 0.78;
+        ctx.globalAlpha = alpha * 0.75;
+        ctx.strokeStyle = "#ffe98a"; ctx.lineWidth = tile * 0.11 * (1 - p * 0.6);
+        ctx.beginPath(); ctx.arc(x, y, rad2, 0, TAU); ctx.stroke();
+      }
       ctx.restore();
-    } else if (e.kind === "bolts") {                           // 彩虹球清色：發光糖果閃電(糖色光暈 + 白核 + 端點糖星)
+    } else if (e.kind === "bolts") {                           // 彩虹球／UFO 光束：青彩電弧外暈 + 白芯閃電 + 著彈衝擊環
       const x = ox + homeX(e.c), y = oy + homeY(e.r), col = CANDY[clamp(e.color, 0, 5)] || CANDY[0];
       ctx.save(); ctx.globalAlpha = alpha; ctx.lineJoin = "round"; ctx.lineCap = "round";
       for (let n = 0; n < e.targets.length; n++) {
@@ -3867,14 +4012,17 @@ function drawEffects(ox, oy) {
         const tx = ox + homeX(colOf(ti)), ty = oy + homeY(rowOf(ti));
         const js = [];
         for (let k = 1; k <= 3; k++) { const t = k / 3; js.push([lerp(x, tx, t) + off[k - 1][0] * tile, lerp(y, ty, t) + off[k - 1][1] * tile]); }
-        ctx.shadowColor = col.base; ctx.shadowBlur = tile * 0.4;
-        ctx.strokeStyle = col.light; ctx.lineWidth = tile * 0.16;
+        ctx.shadowColor = "#74dcff"; ctx.shadowBlur = tile * 0.48;
+        ctx.strokeStyle = col.light; ctx.lineWidth = tile * 0.18;
         ctx.beginPath(); ctx.moveTo(x, y); for (const [jx, jy] of js) ctx.lineTo(jx, jy); ctx.lineTo(tx, ty); ctx.stroke();
-        ctx.shadowBlur = 0; ctx.strokeStyle = "rgba(255,255,255,0.95)"; ctx.lineWidth = tile * 0.06;
+        ctx.shadowBlur = 0; ctx.strokeStyle = "rgba(255,255,255,0.98)"; ctx.lineWidth = tile * 0.065;
         ctx.beginPath(); ctx.moveTo(x, y); for (const [jx, jy] of js) ctx.lineTo(jx, jy); ctx.lineTo(tx, ty); ctx.stroke();
-        drawSparkle(tx, ty, tile * 0.26 * (0.7 + 0.3 * Math.sin(p * 10)), alpha, col.light);
+        // 目標點擴散衝擊圈 + 星芒
+        ctx.strokeStyle = "rgba(143, 231, 255, " + (alpha * 0.75).toFixed(2) + ")"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(tx, ty, tile * (0.24 + p * 0.34), 0, TAU); ctx.stroke();
+        drawSparkle(tx, ty, tile * 0.28 * (0.7 + 0.3 * Math.sin(p * 10)), alpha, col.light);
       }
-      drawSparkle(x, y, tile * 0.34, alpha, "#ffffff");
+      drawSparkle(x, y, tile * 0.38, alpha, "#ffffff");
       ctx.restore();
     } else if (e.kind === "pop") {                              // 消除果凍擴散環 + 中心光斑
       const x = ox + homeX(e.c), y = oy + homeY(e.r);
@@ -3898,17 +4046,24 @@ function drawEffects(ox, oy) {
       rg.addColorStop(1, "rgba(255,255,255,0)");
       ctx.fillStyle = rg; ctx.fillRect(ox, oy, boardPx, boardPx);
       ctx.restore();
-    } else if (e.kind === "fish") {                             // 糖果小魚飛行軌跡
+    } else if (e.kind === "fish") {                             // 糖果小魚飛行軌跡（帶閃粉氣泡尾跡）
       const sx = ox + homeX(e.c), sy = oy + homeY(e.r);
       const tx = ox + homeX(e.tc), ty = oy + homeY(e.tr);
       const ep = Ease.inOutCubic(p);
       const fx = lerp(sx, tx, ep), fy = lerp(sy, ty, ep) - Math.sin(p * Math.PI) * tile * 1.1;
       const col = CANDY[clamp(e.color, 0, 5)] || CANDY[0];
       ctx.save(); ctx.globalAlpha = alpha;
-      ctx.strokeStyle = col.light; ctx.lineWidth = tile * 0.14;
+      ctx.strokeStyle = col.light; ctx.lineWidth = tile * 0.12;
+      ctx.setLineDash([4, 6]);
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo((sx + tx) / 2, Math.min(sy, ty) - tile * 1.2, fx, fy); ctx.stroke();
-      drawFish(ctx, fx, fy, tile * 0.34, clamp(e.color, 0, 5));
-      if (p > 0.75) drawSparkle(tx, ty, tile * 0.45 * (1 - (p - 0.75) * 4), alpha, "#fff");
+      ctx.setLineDash([]);
+      for (let d = 1; d <= 3; d++) {
+        const dp = clamp01(ep - d * 0.09);
+        const dx = lerp(sx, tx, dp), dy = lerp(sy, ty, dp) - Math.sin(dp * Math.PI) * tile * 1.1;
+        drawSparkle(dx, dy, tile * 0.13, alpha * (1 - d * 0.22), "#ffffff");
+      }
+      drawFish(ctx, fx, fy, tile * 0.36, clamp(e.color, 0, 5));
+      if (p > 0.72) drawSparkle(tx, ty, tile * 0.48 * (1 - (p - 0.72) * 3.5), alpha, "#fff");
       ctx.restore();
     } else if (e.kind === "nova") {                             // 超新星糖：菱形虹彩衝擊波
       const x = ox + homeX(e.c), y = oy + homeY(e.r);
@@ -3965,19 +4120,29 @@ function drawBanner() {
   const word = banner.word || banner.txt || "";
   const boostSc = banner.depth >= 5 ? 1.12 : 1;
   ctx.save(); ctx.globalAlpha = clamp01(a);
-  ctx.translate(W / 2, H * 0.32); ctx.scale(sc * boostSc, sc * boostSc);
+  ctx.translate(W / 2, H * 0.32);
+  ctx.rotate(-0.06);
+  ctx.scale(sc * boostSc, sc * boostSc);
   ctx.font = "bold " + (word.length >= 6 ? 34 : 46) + "px -apple-system, system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.shadowColor = "#fff"; ctx.shadowBlur = 16;
+  ctx.shadowColor = "rgba(40,10,55,0.65)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 3;
   const col = banner.color || (banner.depth >= 7 ? "hsl(" + (clock * 0.2 % 360) + ",90%,65%)" : (BANNER_WORDS[banner.depth] ? ({ "甜!": "#FFD23E", "美味!": "#FF9A2E", "銷魂!": "#FF4D5E", "狂甜!": "#A95EE8", "爆擊!": "#3FA9F5" })[word] || "#FFD23E" : "#FFD23E"));
-  ctx.lineWidth = 4; ctx.strokeStyle = "rgba(90,20,80,0.8)"; ctx.strokeText(word, 0, 0);
+  ctx.lineWidth = 6; ctx.strokeStyle = "rgba(72,16,58,0.92)"; ctx.strokeText(word, 0, 0);
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+  ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,0.65)"; ctx.strokeText(word, 0, 0);
   ctx.fillStyle = col; ctx.fillText(word, 0, 0);
+  if (banner.depth >= 4) {
+    for (let s = 0; s < 4; s++) {
+      const ang = clock * 0.004 + (s * TAU) / 4;
+      drawSparkle(Math.cos(ang) * 95, Math.sin(ang) * 30, 5 + 2 * Math.sin(clock * 0.01 + s), clamp01(a) * 0.9, "#fff6b0");
+    }
+  }
   if (banner.sub) {
     ctx.font = "bold 15px -apple-system, system-ui, 'PingFang TC', sans-serif";
-    ctx.lineWidth = 3; ctx.strokeText(banner.sub, 0, 32);
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(60,12,50,0.85)"; ctx.strokeText(banner.sub, 0, 32);
     ctx.fillStyle = "#fff5d6"; ctx.fillText(banner.sub, 0, 32);
   } else if (banner.streak >= 3) {
     ctx.font = "bold 17px -apple-system, system-ui, 'PingFang TC', sans-serif";
-    ctx.lineWidth = 3; ctx.strokeText("🔥 " + banner.streak + " 連擊", 0, 34);
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(60,12,50,0.85)"; ctx.strokeText("🔥 " + banner.streak + " 連擊", 0, 34);
     ctx.fillStyle = "#ffe98a"; ctx.fillText("🔥 " + banner.streak + " 連擊", 0, 34);
   }
   ctx.restore();
@@ -4053,9 +4218,13 @@ function drawHUD() {
         g.addColorStop(1, singleObjMet(o) ? "#ff9a2e" : "#48e6c0");
         jellyBar(bx, barY, halfW, barH, prog, g);
         ctx.font = "bold 10px -apple-system, system-ui, sans-serif"; ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        const met = singleObjMet(o);
         const ic = o.type === OBJ.COLLECT && CANDY[o.color] ? "●" : OBJ_ICON[o.type];
-        const lbl = o.type === OBJ.SCORE ? (cur / 1000).toFixed(1) + "k/" + (goal / 1000).toFixed(1) + "k" : (cur + "/" + goal);
-        if (o.type === OBJ.COLLECT && CANDY[o.color]) {
+        const lbl = met ? "✓ 完成" : (o.type === OBJ.SCORE ? (cur / 1000).toFixed(1) + "k/" + (goal / 1000).toFixed(1) + "k" : (cur + "/" + goal));
+        if (met) {
+          ctx.fillStyle = "#fff";
+          ctx.fillText(ic + " " + lbl, bx + halfW / 2, barY + barH / 2);
+        } else if (o.type === OBJ.COLLECT && CANDY[o.color]) {
           ctx.fillStyle = CANDY[o.color].light;
           ctx.fillText("● " + lbl, bx + halfW / 2, barY + barH / 2);
         } else {
@@ -4069,13 +4238,27 @@ function drawHUD() {
       const g = ctx.createLinearGradient(boardX, 0, boardX + barW, 0); g.addColorStop(0, "#7be0a4"); g.addColorStop(1, "#48e6c0");
       jellyBar(boardX, barY, barW, barH, prog, g);
       ctx.font = "bold 11px -apple-system, system-ui, sans-serif"; ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      let label = objType === OBJ.SCORE ? cur.toLocaleString() + " / " + goal.toLocaleString() : cur + " / " + goal;
-      if (o.type === OBJ.COLLECT && CANDY[o.color]) {
+      const met = singleObjMet(o);
+      let label = met ? "✓ 目標達成" : (objType === OBJ.SCORE ? cur.toLocaleString() + " / " + goal.toLocaleString() : cur + " / " + goal);
+      if (!met && o.type === OBJ.COLLECT && CANDY[o.color]) {
         ctx.fillStyle = CANDY[o.color].light;
         label = "● 收糖 " + cur + " / " + goal;
       }
       ctx.fillText(label, boardX + barW / 2, barY + barH / 2);
     }
+    // 進度條 3 星門檻釘標（1★ / 2★ / 3★，滿三星亮冰藍 Sugar Star 光輝）
+    const sugarGlow = liveStarsEarned >= 3;
+    [0.45, 0.78, 1.0].forEach((th, sIdx) => {
+      const sx = boardX + barW * th - (sIdx === 2 ? 7 : 0), sy = barY + barH / 2;
+      const earned = liveStarsEarned > sIdx;
+      const pop = starAnimTimers[sIdx] > 0 ? 1 + 0.45 * Math.sin((starAnimTimers[sIdx] / 520) * Math.PI) : 1;
+      ctx.save(); ctx.translate(sx, sy); ctx.scale(pop, pop);
+      star(ctx, 0, 0, earned ? 7 : 5.5, earned ? 3.2 : 2.5, 5);
+      ctx.fillStyle = earned ? (sugarGlow ? "#7fe2ff" : "#FFD23E") : "rgba(255,255,255,0.34)";
+      if (earned) { ctx.shadowColor = sugarGlow ? "#74dcff" : "#FFD23E"; ctx.shadowBlur = 8; }
+      ctx.fill();
+      ctx.restore();
+    });
   }
   // 第三行：時間條
   const tY = top + 54, low = timeLeft <= 10;
@@ -4114,14 +4297,30 @@ function drawHUD() {
   }
 }
 
-function drawStars(cx, cy, n, size) {
+function drawStars(cx, cy, n, size, animMs) {
   for (let i = 0; i < 3; i++) {
-    const x = cx + (i - 1) * size * 1.6;
+    const x = cx + (i - 1) * size * 1.65;
+    // 先畫半透明空星槽
     ctx.save(); ctx.translate(x, cy);
     star(ctx, 0, 0, size, size * 0.45, 5);
-    if (i < n) { ctx.fillStyle = "#FFD23E"; ctx.shadowColor = "#FFD23E"; ctx.shadowBlur = 12; ctx.fill(); }
-    else { ctx.fillStyle = "rgba(255,255,255,0.16)"; ctx.fill(); }
+    ctx.fillStyle = "rgba(255,255,255,0.16)"; ctx.fill();
     ctx.restore();
+    if (i < n) {
+      const startAt = i * 280;
+      const p = animMs == null ? 1 : clamp01((animMs - startAt) / 260);
+      if (p <= 0) continue;
+      const sc = animMs == null ? 1 : Ease.outBack2(p);
+      ctx.save(); ctx.translate(x, cy); ctx.scale(sc, sc);
+      if (p < 0.85) {
+        ctx.save(); ctx.globalAlpha = (1 - p) * 0.7;
+        ctx.fillStyle = "#ff9ec8"; ctx.beginPath(); ctx.arc(0, 0, size * (1.2 + p * 0.5), 0, TAU); ctx.fill();
+        ctx.restore();
+      }
+      star(ctx, 0, 0, size, size * 0.45, 5);
+      ctx.fillStyle = "#FFD23E"; ctx.shadowColor = "#FFD23E"; ctx.shadowBlur = 14; ctx.fill();
+      if (p > 0.5) drawSparkle(-size * 0.45, -size * 0.45, size * 0.28 * (1 - Math.abs(p - 0.75)), 0.9, "#ffffff");
+      ctx.restore();
+    }
   }
 }
 
@@ -4282,7 +4481,7 @@ function drawLevelClear() {
   ctx.shadowColor = "rgba(255,210,80,0.7)"; ctx.shadowBlur = 18;
   ctx.fillText("第 " + level + " 關 完成！", W / 2, H * 0.30);
   ctx.shadowBlur = 0;
-  drawStars(W / 2, H * 0.42, lastStars, 26);
+  drawStars(W / 2, H * 0.42, lastStars, 26, clearStarAnim);
   ctx.font = "18px -apple-system, system-ui, sans-serif"; ctx.fillStyle = "#e9d8f5";
   ctx.fillText("本關得分 " + (levelScore - lastTimeBonus).toLocaleString(), W / 2, H * 0.50);
   ctx.fillStyle = "#7be0a4";
@@ -4533,7 +4732,6 @@ function update(dt) {
     idleTime += dt;
     if (idleTime >= HINT_DELAY && hintMove) hintShown = true;
   }
-  if (scene === "levelclear") clearStarAnim += dt;
 }
 // ============================================================
 //  糖果肉鴿 Candy Run：場景繪製
@@ -4821,6 +5019,9 @@ if (typeof window !== "undefined") {
     get sugarCrushActive() { return sugarCrushActive; },
     get flyersCount() { return flyers.length; },
     sfxJelly, sfxIceCrack, sfxBlockerHit, sfxSpecialCreate, sfxFirework, sfxCandyLand,
+    sfxStarEarn, sfxFishSwim,
+    get liveStarsEarned() { return liveStarsEarned; },
+    get clearStarAnim() { return clearStarAnim; },
     visibleMapRange, mapNodes, jumpMapToLevel, currentMapChapter,
     get mapScroll() { return mapScroll; },
     get mapVel() { return mapVel; }, set mapVel(v) { mapVel = v; },
@@ -4831,7 +5032,7 @@ if (typeof window !== "undefined") {
     get mode() { return mode; },
     set mode(m) { mode = m; },
     set level(v) { level = v; },
-    setObjective: (t, g) => { objType = t; objGoal = g; },
+    setObjective: (t, g) => { objType = t; objGoal = g; levelObjs = [{ type: t, goal: g, initTotal: g }]; },
     get jelly() { return jelly; },
     setJelly: (i, v) => { jelly[i] = v; },
     get ingredientsCollected() { return ingredientsCollected; },
